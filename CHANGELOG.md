@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.0.4, serial port and kernel images (2026-12-20)
+
+- `devices::pl011`: the Arm PL011 UART that Linux's `amba-pl011` driver and
+  `earlycon` use. Instant transmit, a 16-byte receive FIFO (1 byte with the
+  FIFO off) with overrun flagging, receive/transmit/overrun interrupts with
+  masking and clearing, the PrimeCell ID registers, and 8-, 16- and 32-bit
+  access. 100,000 random register accesses keep the interrupt line equal to
+  `RIS & IMSC` throughout.
+- `irq`: interrupt lines (`IrqLine`), with `NoIrq` and a `RecordingIrq` for
+  tests, ready for the GIC in 0.3.
+- `boot::image`: the ARM64 kernel `Image` header (text offset, image size,
+  byte order, page size, placement, EFI stub), placement on a 2 MiB boundary
+  with every sum checked, loading with the bss zeroed, and clear messages
+  for gzip- and EFI-zboot-compressed kernels. 200,000 random headers and RAM
+  layouts never panic, and every accepted plan lies inside RAM.
+- `embercell inspect-kernel <Image>` shows a kernel's header and where it
+  would load.
+- The selftest and a new loop test print through the PL011, the second the
+  way `earlycon` does it (poll the flag register, then store).
+
 ## 0.0.3, device trees (2026-12-20)
 
 - `fdt`: the flattened device tree that tells a guest kernel its hardware.

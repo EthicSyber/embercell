@@ -19,10 +19,12 @@ ships with tests, docs and a demo, and counts as done when
 - **0.0.3, device trees**: the device-tree writer and reader, device-tree
   source output, checks against `dtc` as a test-only reference, and
   `embercell dump-dtb`.
+- **0.0.4, serial port and kernel images**: the PL011 UART with its
+  interrupts and ID registers, interrupt lines, the ARM64 `Image` header,
+  placement and loading, and `embercell inspect-kernel`.
 
 ## Groundwork still to do (any host, no hypervisor needed)
 
-- **0.0.4**: the PL011 serial port and the ARM64 kernel `Image` header parser.
 - **0.0.5**: split virtqueues and the virtio-mmio transport against mock guest
   memory.
 - **0.0.6**: the fuzz harness and targets for everything above.

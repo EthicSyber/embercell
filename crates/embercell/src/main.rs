@@ -1,12 +1,14 @@
 //! The embercell command.
 //!
-//! In the groundwork it has three commands:
+//! In the groundwork it has four commands:
 //!
 //! - `embercell version`: print the version.
 //! - `embercell dump-dtb <file>`: read a device-tree blob with embercell's
 //!   own reader and print it as device-tree source.
+//! - `embercell inspect-kernel <Image>`: read an ARM64 kernel's header and
+//!   show where it would be loaded in a 1 GiB VM.
 //! - `embercell selftest`: run a scripted "hello guest" through the mock
-//!   backend, the bus and the debug console, on its own vCPU thread. Each
+//!   backend, the bus and the PL011 serial port, on its own vCPU thread. Each
 //!   character arrives the way Hypervisor.framework reports it: a raw data
 //!   abort for `strb w1, [x0]`, which the core decodes, emulates and steps
 //!   past. It is the same path a real guest takes, minus the hypervisor.
@@ -18,7 +20,8 @@ use std::sync::{Arc, Mutex};
 use embercell_core::arch::aarch64::Reg;
 use embercell_core::arch::aarch64::esr::{DataAbort, FaultStatus};
 use embercell_core::backend::{Backend, ExceptionInfo, Vcpu, VcpuExit, Vm};
-use embercell_core::devices::debug_console::{self, DebugConsole};
+use embercell_core::devices::pl011::{self, Pl011};
+use embercell_core::irq::NoIrq;
 use embercell_core::memory::{GRANULE, GuestAddress, GuestMemory};
 use embercell_core::mmio::MmioBus;
 use embercell_core::mock::{MockBackend, MockStep};
@@ -28,7 +31,7 @@ const RAM_BASE: u64 = 0x4000_0000;
 const CONSOLE_BASE: u64 = 0x0900_0000;
 
 fn usage() -> ExitCode {
-    eprintln!("usage: embercell <version | selftest | dump-dtb <file>>");
+    eprintln!("usage: embercell <version | selftest | dump-dtb <file> | inspect-kernel <Image>>");
     ExitCode::from(2)
 }
 
@@ -69,9 +72,9 @@ fn selftest() -> Result<(), Box<dyn std::error::Error>> {
     backend.script(0, script);
 
     let memory = Arc::new(GuestMemory::new(&[(GuestAddress(RAM_BASE), 64 * GRANULE)])?);
-    let console = Arc::new(Mutex::new(DebugConsole::new(std::io::stdout())));
+    let uart = Arc::new(Mutex::new(Pl011::new(std::io::stdout(), Arc::new(NoIrq))));
     let mut bus = MmioBus::new();
-    bus.insert(CONSOLE_BASE, debug_console::SIZE, console)?;
+    bus.insert(CONSOLE_BASE, pl011::SIZE, uart)?;
 
     let vm = Arc::new(backend.create_vm(memory)?);
     let bus = Arc::new(bus);
@@ -114,6 +117,57 @@ fn dump_dtb(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn inspect_kernel(path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    use embercell_core::boot::image::{ImageHeader, PageSize, plan};
+    const VM_RAM: u64 = 1 << 30;
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let mut head = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(&mut file, 64), &mut head)?;
+    let header = ImageHeader::parse(&head)?;
+    println!("{path}: ARM64 Linux kernel Image, {len} bytes");
+    println!("  text_offset    {:#x}", header.text_offset);
+    println!(
+        "  image_size     {:#x} ({} MiB)",
+        header.image_size,
+        header.image_size >> 20
+    );
+    println!(
+        "  byte order     {}",
+        if header.big_endian {
+            "big-endian"
+        } else {
+            "little-endian"
+        }
+    );
+    let page = match header.page_size {
+        PageSize::Unspecified => "not stated",
+        PageSize::K4 => "4 KiB",
+        PageSize::K16 => "16 KiB",
+        PageSize::K64 => "64 KiB",
+    };
+    println!("  page size      {page}");
+    println!(
+        "  placement      {}",
+        if header.place_anywhere {
+            "anywhere in RAM"
+        } else {
+            "as low as possible"
+        }
+    );
+    println!(
+        "  EFI stub       {}",
+        if header.efi_stub { "yes" } else { "no" }
+    );
+    let p = plan(&header, len, RAM_BASE, VM_RAM)?;
+    println!(
+        "  in a 1 GiB VM at {RAM_BASE:#x}: load at {:#x}, ends at {:#x}",
+        p.load.0,
+        p.end().0
+    );
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args
@@ -130,6 +184,13 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("selftest failed: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        ["inspect-kernel", path] => match inspect_kernel(path) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("inspect-kernel: {e}");
                 ExitCode::FAILURE
             }
         },

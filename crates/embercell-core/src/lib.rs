@@ -12,6 +12,8 @@
 //! - [`mock`]: a scripted backend for tests, with no hypervisor at all.
 //! - [`mmio`]: the bus that routes guest device accesses to devices.
 //! - [`devices`]: the emulated devices.
+//! - [`irq`]: interrupt lines from devices.
+//! - [`boot`]: loading a kernel into guest memory.
 //! - [`fdt`]: the flattened device tree, which tells a guest kernel its hardware.
 //! - [`vcpu_loop`]: run a vCPU and handle its exits.
 //! - [`arch`]: architecture definitions (ARM64).
@@ -27,9 +29,11 @@
 
 pub mod arch;
 pub mod backend;
+pub mod boot;
 pub mod devices;
 pub mod error;
 pub mod fdt;
+pub mod irq;
 #[allow(unsafe_code)]
 pub mod memory;
 pub mod mmio;

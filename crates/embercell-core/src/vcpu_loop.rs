@@ -530,4 +530,46 @@ mod tests {
             assert!(matches!(stop, Stop::Shutdown | Stop::Unhandled(_)));
         }
     }
+
+    /// The way Linux's `earlycon` prints: poll the PL011's flag register
+    /// until the transmit FIFO is not full, then store the byte.
+    #[test]
+    fn earlycon_style_output_through_a_pl011() {
+        use crate::devices::pl011::{self, Pl011, flag, reg};
+        const UART: u64 = 0x0900_0000;
+        let backend = MockBackend::new();
+        let mut script = vec![MockStep::SetReg {
+            reg: Reg::Pc,
+            value: RAM,
+        }];
+        for &c in b"hi\n" {
+            // ldr w2, [x0, #FR]
+            script.push(raw(abort(4, 2, false), UART + reg::FR));
+            // strb w1, [x0]
+            script.push(MockStep::SetReg {
+                reg: Reg::X(1),
+                value: u64::from(c),
+            });
+            script.push(raw(abort(1, 1, true), UART + reg::DR));
+        }
+        script.push(MockStep::Exit(VcpuExit::Shutdown));
+        backend.script(0, script);
+        let uart = Arc::new(Mutex::new(Pl011::new(
+            Vec::new(),
+            Arc::new(crate::irq::NoIrq),
+        )));
+        let mut bus = MmioBus::new();
+        bus.insert(UART, pl011::SIZE, uart.clone()).unwrap();
+        let vm = backend.create_vm(memory()).unwrap();
+        let mut vcpu = vm.create_vcpu(0).unwrap();
+        assert_eq!(
+            run_vcpu(&mut vcpu, &bus, &mut LoopStats::default()).unwrap(),
+            Stop::Shutdown
+        );
+        assert_eq!(uart.lock().unwrap().sink(), b"hi\n");
+        let fr = vcpu.get_reg(Reg::X(2)).unwrap() as u32;
+        assert_eq!(fr & flag::TXFF, 0, "never full");
+        assert_eq!(fr & flag::TXFE, flag::TXFE);
+        assert_eq!(vcpu.get_reg(Reg::Pc).unwrap(), RAM + 4 * 6);
+    }
 }
