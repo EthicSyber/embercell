@@ -28,6 +28,11 @@ cargo test --workspace
 step "docs"
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 
+step "command-line errors"
+cargo run --quiet -p embercell -- errors | diff -u docs/ERRORS.md - \
+  || { echo "docs/ERRORS.md is stale: cargo run -p embercell -- errors > docs/ERRORS.md"; exit 1; }
+echo "docs/ERRORS.md matches the catalogue"
+
 step "selftest"
 cargo run --quiet -p embercell -- selftest
 
@@ -40,5 +45,15 @@ if [ -n "$unexpected" ]; then
   echo "unsafe code outside the allowed places:"; echo "$unexpected"; exit 1
 fi
 echo "ok"
+
+# Miri runs the core's tests in an interpreter that catches undefined
+# behaviour: data races, out-of-bounds pointers, misuse of unsafe. It needs
+# nightly; without it the step is skipped, not failed.
+step "miri (nightly)"
+if cargo +nightly miri --version >/dev/null 2>&1; then
+  MIRIFLAGS="-Zmiri-strict-provenance" cargo +nightly miri test -p embercell-core --lib
+else
+  echo "skipped: rustup toolchain install nightly && rustup +nightly component add miri"
+fi
 
 step "all passed"

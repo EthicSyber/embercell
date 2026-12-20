@@ -33,6 +33,8 @@
 mod reader;
 mod writer;
 
+use crate::error::{DtFault, DtProblem};
+
 use core::fmt;
 
 pub use writer::{FdtWriter, NodeToken};
@@ -179,8 +181,8 @@ fn property_char(c: u8) -> bool {
 }
 
 /// Check a node name: `base` or `base@unit-address`, base 1 to 31 characters.
-pub(crate) fn check_node_name(name: &str) -> crate::Result<()> {
-    let bad = crate::Error::InvalidDeviceTree("bad node name");
+pub(crate) fn check_node_name(name: &str) -> Result<(), DtFault> {
+    let bad = DtFault::new(DtProblem::BadNodeName).named(name);
     let (base, unit) = match name.split_once('@') {
         Some((base, unit)) => (base, Some(unit)),
         None => (name, None),
@@ -197,9 +199,9 @@ pub(crate) fn check_node_name(name: &str) -> crate::Result<()> {
 }
 
 /// Check a property name: 1 to 31 allowed characters.
-pub(crate) fn check_property_name(name: &str) -> crate::Result<()> {
+pub(crate) fn check_property_name(name: &str) -> Result<(), DtFault> {
     if name.is_empty() || name.len() > MAX_NAME || !name.bytes().all(property_char) {
-        return Err(crate::Error::InvalidDeviceTree("bad property name"));
+        return Err(DtFault::new(DtProblem::BadPropertyName).named(name));
     }
     Ok(())
 }
@@ -213,7 +215,8 @@ impl DeviceTree {
             w.reserve_memory(r.address, r.size)?;
         }
         if !self.root.name.is_empty() {
-            return Err(crate::Error::InvalidDeviceTree("root must be named \"\""));
+            let fault = DtFault::new(DtProblem::RootNotEmpty).named(&self.root.name);
+            return Err(crate::error::ErrorKind::DeviceTreeBuild(fault).into());
         }
         // Depth-first with an explicit stack, so a deep tree cannot overflow
         // the host's stack (the writer refuses past MAX_DEPTH anyway).

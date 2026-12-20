@@ -15,7 +15,7 @@ use std::io::Read;
 
 use super::queue::{ChainWriter, Queue};
 use super::{VirtioDevice, device_type};
-use crate::error::{Error, Result};
+use crate::error::{ErrorKind, Result};
 use crate::memory::GuestMemory;
 
 /// Most bytes handed out per request, so one guest request cannot make the
@@ -41,14 +41,11 @@ impl Entropy for OsEntropy {
     fn fill(&mut self, buf: &mut [u8]) -> Result<()> {
         if self.file.is_none() {
             self.file =
-                Some(File::open("/dev/urandom").map_err(|_| Error::Unsupported("/dev/urandom"))?);
+                Some(File::open("/dev/urandom").map_err(|_| ErrorKind::EntropyUnavailable)?);
         }
-        let file = self
-            .file
-            .as_mut()
-            .ok_or(Error::Unsupported("/dev/urandom"))?;
+        let file = self.file.as_mut().ok_or(ErrorKind::EntropyUnavailable)?;
         file.read_exact(buf)
-            .map_err(|_| Error::Unsupported("/dev/urandom"))
+            .map_err(|_| ErrorKind::EntropyUnavailable.into())
     }
 }
 
@@ -171,6 +168,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri isolates the host file system")]
     fn the_host_generator_works() {
         let (mut d, mut driver, mem) = running(OsEntropy::default());
         driver.add_chain(&[(DATA, 64, true)]);

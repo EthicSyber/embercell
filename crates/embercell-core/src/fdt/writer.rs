@@ -6,10 +6,17 @@ use super::{
     BEGIN_NODE, END, END_NODE, HEADER_SIZE, LAST_COMPATIBLE_VERSION, MAGIC, MAX_DEPTH, MAX_SIZE,
     PROP, VERSION, check_node_name, check_property_name,
 };
-use crate::error::{Error, Result};
+use crate::error::{DtFault, DtProblem, Error, ErrorKind, Result};
 
-fn invalid(why: &'static str) -> Error {
-    Error::InvalidDeviceTree(why)
+/// A build error for `problem`.
+#[track_caller]
+fn bad(problem: DtProblem) -> Error {
+    fault(DtFault::new(problem))
+}
+
+#[track_caller]
+fn fault(fault: DtFault) -> Error {
+    ErrorKind::DeviceTreeBuild(fault).into()
 }
 
 /// Proof that a node was begun, handed back to close it. Closing nodes in
@@ -85,10 +92,14 @@ impl FdtWriter {
     /// end the reservation list early, so it is refused.
     pub fn reserve_memory(&mut self, address: u64, size: u64) -> Result<()> {
         if size == 0 {
-            return Err(invalid("empty memory reservation"));
+            return Err(fault(
+                DtFault::new(DtProblem::EmptyReservation).value(address),
+            ));
         }
         if address.checked_add(size).is_none() {
-            return Err(invalid("memory reservation wraps around"));
+            return Err(fault(
+                DtFault::new(DtProblem::ReservationWraps).value(address),
+            ));
         }
         self.reservations.push((address, size));
         Ok(())
@@ -108,18 +119,20 @@ impl FdtWriter {
     /// name is checked against the specification.
     pub fn begin_node(&mut self, name: &str) -> Result<NodeToken> {
         if self.root_done {
-            return Err(invalid("a second root node"));
+            return Err(fault(DtFault::new(DtProblem::SecondRoot).named(name)));
         }
         if self.open.len() >= MAX_DEPTH {
-            return Err(invalid("nodes nested too deeply"));
+            return Err(fault(DtFault::new(DtProblem::NestedTooDeeply).named(name)));
         }
         match self.open.last_mut() {
-            None if !name.is_empty() => return Err(invalid("the root must be named \"\"")),
+            None if !name.is_empty() => {
+                return Err(fault(DtFault::new(DtProblem::RootNotEmpty).named(name)));
+            }
             None => {}
             Some(parent) => {
-                check_node_name(name)?;
+                check_node_name(name).map_err(fault)?;
                 if parent.child_names.iter().any(|n| n == name) {
-                    return Err(invalid("two child nodes with the same name"));
+                    return Err(fault(DtFault::new(DtProblem::DuplicateChild).named(name)));
                 }
                 parent.child_names.push(name.to_owned());
                 parent.has_children = true;
@@ -142,7 +155,7 @@ impl FdtWriter {
     /// Close the node `token` came from. It must be the innermost open one.
     pub fn end_node(&mut self, token: NodeToken) -> Result<()> {
         if token.depth != self.open.len() || self.open.is_empty() {
-            return Err(invalid("nodes closed out of order"));
+            return Err(bad(DtProblem::ClosedOutOfOrder));
         }
         self.open.pop();
         self.push_u32(END_NODE);
@@ -156,7 +169,7 @@ impl FdtWriter {
         if let Some(&off) = self.string_offsets.get(name) {
             return Ok(off);
         }
-        let off = u32::try_from(self.strings.len()).map_err(|_| invalid("too large"))?;
+        let off = u32::try_from(self.strings.len()).map_err(|_| bad(DtProblem::StringsTooLarge))?;
         self.strings.extend_from_slice(name.as_bytes());
         self.strings.push(0);
         self.string_offsets.insert(name.to_owned(), off);
@@ -166,19 +179,24 @@ impl FdtWriter {
     /// Add a property with a raw value to the innermost open node. All of a
     /// node's properties must come before its first child.
     pub fn property(&mut self, name: &str, value: &[u8]) -> Result<()> {
-        check_property_name(name)?;
+        check_property_name(name).map_err(fault)?;
         let node = self
             .open
             .last_mut()
-            .ok_or(invalid("a property outside any node"))?;
+            .ok_or_else(|| fault(DtFault::new(DtProblem::PropertyOutsideNode).named(name)))?;
         if node.has_children {
-            return Err(invalid("a property after a child node"));
+            return Err(fault(
+                DtFault::new(DtProblem::PropertyAfterChild).named(name),
+            ));
         }
         if node.property_names.iter().any(|n| n == name) {
-            return Err(invalid("two properties with the same name"));
+            return Err(fault(
+                DtFault::new(DtProblem::DuplicateProperty).named(name),
+            ));
         }
         node.property_names.push(name.to_owned());
-        let len = u32::try_from(value.len()).map_err(|_| invalid("property too large"))?;
+        let len = u32::try_from(value.len())
+            .map_err(|_| fault(DtFault::new(DtProblem::PropertyTooLarge).named(name)))?;
         let off = self.string_offset(name)?;
         self.push_u32(PROP);
         self.push_u32(len);
@@ -227,7 +245,7 @@ impl FdtWriter {
         let mut bytes = Vec::new();
         for s in values {
             if s.contains('\0') {
-                return Err(invalid("NUL inside a string property"));
+                return Err(fault(DtFault::new(DtProblem::NulInString).named(name)));
             }
             bytes.extend_from_slice(s.as_bytes());
             bytes.push(0);
@@ -238,7 +256,7 @@ impl FdtWriter {
     /// Finish the blob. The root node must have been closed.
     pub fn finish(mut self) -> Result<Vec<u8>> {
         if !self.root_done {
-            return Err(invalid("the root node was never closed"));
+            return Err(bad(DtProblem::RootNeverClosed));
         }
         self.push_u32(END);
 
@@ -248,7 +266,9 @@ impl FdtWriter {
         let off_strings = off_struct + self.structure.len();
         let total = off_strings + self.strings.len();
         if total > MAX_SIZE {
-            return Err(invalid("blob larger than 2 MiB"));
+            return Err(fault(
+                DtFault::new(DtProblem::BlobTooLarge).value(total as u64),
+            ));
         }
         // All fit in u32: total <= MAX_SIZE.
         let header = [

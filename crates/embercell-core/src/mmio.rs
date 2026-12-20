@@ -8,7 +8,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::error::{Error, Result};
+use crate::error::{Error, ErrorKind, Result};
 
 /// An emulated device reached through guest physical addresses.
 ///
@@ -54,7 +54,7 @@ pub enum Routed {
 fn check_size(len: usize) -> Result<()> {
     match len {
         1 | 2 | 4 | 8 => Ok(()),
-        _ => Err(Error::InvalidSize { len: len as u64 }),
+        _ => Err(Error::from(ErrorKind::InvalidSize { len: len as u64 })),
     }
 }
 
@@ -67,17 +67,17 @@ impl MmioBus {
     /// Place `device` at `[base, base + len)`.
     pub fn insert(&mut self, base: u64, len: u64, device: SharedDevice) -> Result<()> {
         if len == 0 {
-            return Err(Error::InvalidSize { len });
+            return Err(Error::from(ErrorKind::InvalidSize { len }));
         }
         let end = base
             .checked_add(len)
-            .ok_or(Error::OutOfBounds { addr: base, len })?;
+            .ok_or(Error::from(ErrorKind::OutOfBounds { addr: base, len }))?;
         if self
             .slots
             .iter()
             .any(|s| base < s.base + s.len && s.base < end)
         {
-            return Err(Error::Overlap { start: base, len });
+            return Err(Error::from(ErrorKind::Overlap { start: base, len }));
         }
         let at = self.slots.partition_point(|s| s.base < base);
         self.slots.insert(at, Slot { base, len, device });

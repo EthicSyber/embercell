@@ -1,5 +1,4 @@
 use super::*;
-use crate::Error;
 use crate::testutil::Rng;
 
 /// A small tree shaped like the one a VM will get in version 0.3.
@@ -170,7 +169,7 @@ fn random_tree(rng: &mut Rng) -> DeviceTree {
 #[test]
 fn random_trees_round_trip() {
     let mut rng = Rng::new(0x0fd7);
-    for _ in 0..2_000 {
+    for _ in 0..crate::testutil::scaled(2_000) {
         let tree = random_tree(&mut rng);
         let blob = tree.to_blob().unwrap();
         let back = DeviceTree::parse(&blob).unwrap();
@@ -182,11 +181,49 @@ fn random_trees_round_trip() {
 // ---------------------------------------------------------------------------
 // Refusals
 
+/// The problem's reason, from a read or build error.
 fn err(result: crate::Result<impl core::fmt::Debug>) -> &'static str {
-    match result {
-        Err(Error::InvalidDeviceTree(why)) => why,
-        other => panic!("expected a device-tree error, got {other:?}"),
+    use crate::error::ErrorKind;
+    match result.as_ref().map_err(|e| e.kind()) {
+        Err(ErrorKind::DeviceTreeRead(f) | ErrorKind::DeviceTreeBuild(f)) => f.problem.reason(),
+        _ => panic!("expected a device-tree error, got {result:?}"),
     }
+}
+
+#[test]
+fn faults_say_where_and_what() {
+    use crate::error::{DtFault, DtProblem, ErrorKind};
+    let mut blob = virt_tree().to_blob().unwrap();
+    let off_struct = u32::from_be_bytes(blob[8..12].try_into().unwrap()) as usize;
+    blob[off_struct..off_struct + 4].copy_from_slice(&7u32.to_be_bytes());
+    let e = DeviceTree::parse(&blob).unwrap_err();
+    assert_eq!(
+        e.kind(),
+        &ErrorKind::DeviceTreeRead(
+            DtFault::new(DtProblem::UnknownToken)
+                .at(off_struct)
+                .value(7)
+        )
+    );
+    assert_eq!(
+        e.to_string(),
+        format!(
+            "error[E0201]: invalid device-tree blob: unknown token, value 0x7 at byte {off_struct:#x}"
+        )
+    );
+    // Building names the offending node.
+    let mut w = FdtWriter::new();
+    let _root = w.begin_node("").unwrap();
+    let e = w.begin_node("bad name").unwrap_err();
+    assert_eq!(
+        e.code(),
+        "E0202",
+        "a tree embercell builds wrongly is a bug"
+    );
+    assert!(
+        e.to_string().contains("bad node name (\"bad name\")"),
+        "{e}"
+    );
 }
 
 #[test]
@@ -358,7 +395,7 @@ fn reader_survives_random_corruption() {
     let mut rng = Rng::new(0xbad_b10b);
     let awkward = [0, 1, 2, 3, 4, 9, 0x7fff_ffff, 0xffff_fffc, u32::MAX];
     let (mut parsed, mut refused) = (0, 0);
-    for _ in 0..200_000 {
+    for _ in 0..crate::testutil::scaled(200_000) {
         let mut blob = good.clone();
         for _ in 0..1 + rng.below(4) {
             let i = rng.below(blob.len() as u64) as usize;
@@ -381,8 +418,10 @@ fn reader_survives_random_corruption() {
         }
     }
     // Both outcomes happen, so the corruption is reaching real decisions.
-    assert!(
-        parsed > 0 && refused > 0,
-        "parsed {parsed}, refused {refused}"
-    );
+    if !cfg!(miri) {
+        assert!(
+            parsed > 0 && refused > 0,
+            "parsed {parsed}, refused {refused}"
+        );
+    }
 }

@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.0.7, hardening the core (2026-12-20)
+
+- **Race-free guest memory.** Every byte of guest RAM is read and written
+  through relaxed `AtomicU8` operations, so concurrent access by vCPUs and
+  host threads is well defined in Rust's memory model; before this, plain
+  copies were undefined behaviour under a race. `GuestMemory::fill` added.
+- **Structured diagnostics.** `Error` now carries a typed `ErrorKind` with
+  the values involved, a stable code (`E0101` to `E0903`), a context chain
+  (`ResultExt::context`), the source location, an optional backtrace
+  (`EMBERCELL_BACKTRACE=1`), and from a catalogue why it matters and how to
+  fix it. Errors are for the user, the guest or embercell itself, and are
+  rendered rustc-style (coloured on a terminal) or as JSON
+  (`--error-format=json`). Device-tree and virtqueue failures name the byte
+  offset, descriptor, address or name involved.
+- **The command line** reports every failure as a diagnostic, exits 1 for
+  user errors, 2 for usage errors and 70 for bugs, and reports panics as
+  `E0900` through a panic hook. New commands: `help`, `errors`.
+- **Virtio devices keep the guest fault that stopped them**
+  (`VirtioMmio::last_fault`, `faults`), with context naming the device and
+  queue.
+- **No panics in library code**: clippy denies `unwrap`, `expect`,
+  `panic!`, `todo!` and `unimplemented!` outside tests; release builds check
+  for overflow.
+- **Miri** runs the core's tests in `test_all.sh` when nightly is installed;
+  randomized tests scale down under it.
+- **Documents**: `docs/THREAT_MODEL.md`, seven decision records in
+  `docs/decisions/`, and `docs/ERRORS.md`, generated from the catalogue and
+  checked by a test.
+
 ## 0.0.6, fuzzing (2026-12-20)
 
 - `fuzz_targets`: eight targets, one per parser of guest-controlled data:

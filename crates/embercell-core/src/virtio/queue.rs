@@ -24,7 +24,7 @@
 
 use std::sync::atomic::{Ordering, fence};
 
-use crate::error::{Error, Result};
+use crate::error::{Error, ErrorKind, QueueFault, QueueTable, Result};
 use crate::memory::{GuestAddress, GuestMemory};
 
 /// The largest queue the specification allows.
@@ -44,8 +44,9 @@ pub const AVAIL_F_NO_INTERRUPT: u16 = 1;
 
 const DESC_SIZE: u64 = 16;
 
-fn invalid(why: &'static str) -> Error {
-    Error::InvalidQueue(why)
+#[track_caller]
+fn invalid(fault: QueueFault) -> Error {
+    ErrorKind::InvalidQueue(fault).into()
 }
 
 /// One buffer of a chain, checked to lie inside guest RAM.
@@ -128,21 +129,29 @@ impl Queue {
     pub fn validate(&self, memory: &GuestMemory) -> Result<()> {
         let size = u64::from(self.size);
         if self.size == 0 || self.size > self.max_size || !self.size.is_power_of_two() {
-            return Err(invalid("bad queue size"));
+            return Err(invalid(QueueFault::BadSize {
+                size: self.size,
+                max: self.max_size,
+            }));
         }
-        if self.desc_table % 16 != 0 || self.avail_ring % 2 != 0 || self.used_ring % 4 != 0 {
-            return Err(invalid("misaligned queue table"));
+        let tables = [
+            (
+                QueueTable::Descriptors,
+                self.desc_table,
+                16,
+                DESC_SIZE * size,
+            ),
+            (QueueTable::Available, self.avail_ring, 2, 4 + 2 * size + 2),
+            (QueueTable::Used, self.used_ring, 4, 4 + 8 * size + 2),
+        ];
+        for (table, addr, align, len) in tables {
+            if addr % align != 0 {
+                return Err(invalid(QueueFault::MisalignedTable { table, addr }));
+            }
+            memory
+                .check(GuestAddress(addr), len)
+                .map_err(|_| invalid(QueueFault::TableOutsideRam { table, addr }))?;
         }
-        let outside = |_| invalid("queue table outside guest memory");
-        memory
-            .check(GuestAddress(self.desc_table), DESC_SIZE * size)
-            .map_err(outside)?;
-        memory
-            .check(GuestAddress(self.avail_ring), 4 + 2 * size + 2)
-            .map_err(outside)?;
-        memory
-            .check(GuestAddress(self.used_ring), 4 + 8 * size + 2)
-            .map_err(outside)?;
         Ok(())
     }
 
@@ -164,7 +173,11 @@ impl Queue {
             return Ok(None);
         }
         if pending > self.size {
-            return Err(invalid("available index ran ahead of the ring"));
+            return Err(invalid(QueueFault::AvailIndexAhead {
+                avail_idx,
+                next: self.next_avail,
+                size: self.size,
+            }));
         }
         // Read the ring entry only after seeing the index that published it.
         fence(Ordering::Acquire);
@@ -184,7 +197,10 @@ impl Queue {
         let mut total: u64 = 0;
         for _ in 0..self.size {
             if index >= self.size {
-                return Err(invalid("descriptor index out of range"));
+                return Err(invalid(QueueFault::DescriptorOutOfRange {
+                    index,
+                    size: self.size,
+                }));
             }
             // One copy of the descriptor; only the copy is used from here.
             let mut raw = [0u8; 16];
@@ -198,15 +214,15 @@ impl Queue {
             let next = u16::from_le_bytes([raw[14], raw[15]]);
 
             if flags & DESC_F_INDIRECT != 0 {
-                return Err(invalid("indirect descriptors were not offered"));
+                return Err(invalid(QueueFault::IndirectNotOffered { index }));
             }
             total += u64::from(len);
             if total > u64::from(u32::MAX) {
-                return Err(invalid("chain longer than 4 GiB"));
+                return Err(invalid(QueueFault::ChainTooLong { head }));
             }
             memory
                 .check(GuestAddress(addr), u64::from(len))
-                .map_err(|_| invalid("buffer outside guest memory"))?;
+                .map_err(|_| invalid(QueueFault::BufferOutsideRam { index, addr, len }))?;
             let buffer = Buffer {
                 addr: GuestAddress(addr),
                 len,
@@ -216,14 +232,17 @@ impl Queue {
             } else if chain.writable.is_empty() {
                 chain.readable.push(buffer);
             } else {
-                return Err(invalid("readable buffer after a writable one"));
+                return Err(invalid(QueueFault::ReadableAfterWritable { index }));
             }
             if flags & DESC_F_NEXT == 0 {
                 return Ok(chain);
             }
             index = next;
         }
-        Err(invalid("descriptor chain longer than the ring (a loop?)"))
+        Err(invalid(QueueFault::ChainLoops {
+            head,
+            size: self.size,
+        }))
     }
 
     /// Return a request to the driver: chain `head`, of which the device
@@ -299,10 +318,14 @@ impl<'a> ChainReader<'a> {
 
     /// Read exactly `out.len()` bytes, or fail if the chain is too short.
     pub fn read_exact(&mut self, out: &mut [u8]) -> Result<()> {
+        let got = self.remaining();
         if self.read(out)? == out.len() {
             Ok(())
         } else {
-            Err(invalid("request shorter than its header"))
+            Err(invalid(QueueFault::RequestTooShort {
+                needed: out.len() as u64,
+                got,
+            }))
         }
     }
 }
@@ -370,10 +393,14 @@ impl<'a> ChainWriter<'a> {
 
     /// Write all of `data`, or fail if the chain has too little room.
     pub fn write_all(&mut self, data: &[u8]) -> Result<()> {
+        let room = self.remaining();
         if self.write(data)? == data.len() {
             Ok(())
         } else {
-            Err(invalid("no room for the reply"))
+            Err(invalid(QueueFault::NoRoomForReply {
+                needed: data.len() as u64,
+                room,
+            }))
         }
     }
 }
@@ -428,6 +455,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "70,000 requests are too slow under Miri")]
     fn indices_wrap_around_past_65535() {
         let mem = memory();
         let mut driver = TestDriver::new(mem.clone(), 4);
@@ -547,18 +575,24 @@ mod tests {
             let mut driver = TestDriver::new(mem.clone(), 8);
             let mut queue = driver.queue();
             setup(&mut driver);
+            let err = queue.pop(&mem).unwrap_err();
             assert!(
-                matches!(queue.pop(&mem), Err(Error::InvalidQueue(_))),
-                "{name}"
+                matches!(err.kind(), ErrorKind::InvalidQueue(_)),
+                "{name}: {err:?}"
             );
+            assert_eq!(err.audience(), crate::error::Audience::Guest);
         }
         // The available index running more than a ring's worth ahead.
         let driver = TestDriver::new(mem.clone(), 8);
         let mut queue = driver.queue();
         driver.set_avail_idx(9);
         assert_eq!(
-            queue.pop(&mem),
-            Err(Error::InvalidQueue("available index ran ahead of the ring"))
+            queue.pop(&mem).unwrap_err().kind(),
+            &ErrorKind::InvalidQueue(QueueFault::AvailIndexAhead {
+                avail_idx: 9,
+                next: 0,
+                size: 8
+            })
         );
     }
 
@@ -570,7 +604,7 @@ mod tests {
         let mem = memory();
         let mut rng = Rng::new(0x0019_5eed);
         let (mut chains, mut refused) = (0u32, 0u32);
-        for _ in 0..20_000 {
+        for _ in 0..crate::testutil::scaled(20_000) {
             let mut driver = TestDriver::new(mem.clone(), 8);
             let mut queue = driver.queue();
             for i in 0..8 {
@@ -611,9 +645,11 @@ mod tests {
                 }
             }
         }
-        assert!(
-            chains > 1000 && refused > 1000,
-            "chains {chains}, refused {refused}"
-        );
+        if !cfg!(miri) {
+            assert!(
+                chains > 1000 && refused > 1000,
+                "chains {chains}, refused {refused}"
+            );
+        }
     }
 }

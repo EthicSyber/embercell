@@ -41,6 +41,7 @@ use std::sync::Arc;
 
 use super::queue::Queue;
 use super::{VirtioDevice, feature, status};
+use crate::error::Error;
 use crate::irq::IrqLine;
 use crate::memory::GuestMemory;
 use crate::mmio::MmioDevice;
@@ -100,6 +101,8 @@ pub struct VirtioMmio<D: VirtioDevice> {
     interrupt_status: u32,
     config_generation: u32,
     irq_high: bool,
+    last_fault: Option<Error>,
+    faults: u64,
 }
 
 fn set_half(value: &mut u64, high: bool, half: u32) {
@@ -131,6 +134,8 @@ impl<D: VirtioDevice> VirtioMmio<D> {
             interrupt_status: 0,
             config_generation: 0,
             irq_high: false,
+            last_fault: None,
+            faults: 0,
         }
     }
 
@@ -142,6 +147,17 @@ impl<D: VirtioDevice> VirtioMmio<D> {
     /// The device, mutably.
     pub fn device_mut(&mut self) -> &mut D {
         &mut self.device
+    }
+
+    /// The last guest fault that stopped this device, with context saying
+    /// which device and queue, for the host to report.
+    pub fn last_fault(&self) -> Option<&Error> {
+        self.last_fault.as_ref()
+    }
+
+    /// How many guest faults this device has seen since it was created.
+    pub fn faults(&self) -> u64 {
+        self.faults
     }
 
     /// The driver-visible status.
@@ -175,7 +191,17 @@ impl<D: VirtioDevice> VirtioMmio<D> {
         self.update_irq();
     }
 
-    /// Stop the device after the driver broke the rules, and tell it.
+    /// Stop the device after the driver broke the rules, remember why, and
+    /// tell the driver.
+    fn guest_fault(&mut self, error: Error, queue: u32) {
+        self.faults += 1;
+        let device = self.device.device_type();
+        self.last_fault = Some(error.with_context(format!(
+            "processing queue {queue} of virtio device type {device}"
+        )));
+        self.needs_reset();
+    }
+
     fn needs_reset(&mut self) {
         self.status |= status::DEVICE_NEEDS_RESET;
         self.config_generation = self.config_generation.wrapping_add(1);
@@ -234,9 +260,9 @@ impl<D: VirtioDevice> VirtioMmio<D> {
             Ok(true) => match queue.should_notify(&self.memory) {
                 Ok(true) => self.interrupt_status |= INT_USED_BUFFER,
                 Ok(false) => {}
-                Err(_) => self.needs_reset(),
+                Err(e) => self.guest_fault(e, index),
             },
-            Err(_) => self.needs_reset(),
+            Err(e) => self.guest_fault(e, index),
         }
     }
 
@@ -607,6 +633,15 @@ mod tests {
         w(&mut d, reg::QUEUE_NOTIFY, 0);
         assert_ne!(r(&mut d, reg::STATUS) & status::DEVICE_NEEDS_RESET, 0);
         assert_eq!(r(&mut d, reg::INTERRUPT_STATUS), INT_CONFIG_CHANGE);
+        let fault = d.last_fault().expect("the fault is kept for the host");
+        assert_eq!(fault.code(), "E0401");
+        assert_eq!(fault.audience(), crate::error::Audience::Guest);
+        assert_eq!(
+            fault.context(),
+            ["processing queue 0 of virtio device type 32343"]
+        );
+        assert!(fault.to_string().contains("loops"), "{fault}");
+        assert_eq!(d.faults(), 1);
         assert_ne!(r(&mut d, reg::CONFIG_GENERATION), generation);
         assert!(irq.is_high());
         // Stopped: further notifications do nothing.
@@ -654,7 +689,7 @@ mod tests {
                 let (d, irq, mem) = (d.clone(), irq.clone(), mem.clone());
                 std::thread::spawn(move || {
                     let mut rng = Rng::new(0x0e00 + t);
-                    for _ in 0..20_000 {
+                    for _ in 0..crate::testutil::scaled(20_000) {
                         let mut d = d.lock().unwrap();
                         let offset = match rng.below(3) {
                             0 => 4 * rng.below(0x48),

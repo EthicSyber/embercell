@@ -16,7 +16,7 @@ use std::thread::ThreadId;
 
 use crate::arch::aarch64::Reg;
 use crate::backend::{Backend, MmioKind, Vcpu, VcpuExit, Vm};
-use crate::error::{Error, Result};
+use crate::error::{Error, ErrorKind, Result};
 use crate::memory::{GuestAddress, GuestMemory};
 
 /// One step of a vCPU's script.
@@ -167,7 +167,10 @@ impl Vcpu for MockVcpu {
 
     fn run(&mut self) -> Result<VcpuExit> {
         if self.read_pending {
-            return Err(Error::Unsupported("mock: device read was never completed"));
+            return Err(ErrorKind::MockProtocol(
+                "run() called before the last device read was completed",
+            )
+            .into());
         }
         if lock(&self.exit_requests).remove(&self.id) {
             return Ok(VcpuExit::Canceled);
@@ -182,7 +185,11 @@ impl Vcpu for MockVcpu {
                     }
                     return Ok(exit);
                 }
-                None => return Err(Error::ScriptExhausted { vcpu: self.id }),
+                None => {
+                    return Err(Error::from(ErrorKind::MockScriptExhausted {
+                        vcpu: self.id,
+                    }));
+                }
             }
         }
     }
@@ -198,7 +205,10 @@ impl Vcpu for MockVcpu {
 
     fn complete_mmio_read(&mut self, value: u64) -> Result<()> {
         if !self.read_pending {
-            return Err(Error::Unsupported("mock: no device read is waiting"));
+            return Err(ErrorKind::MockProtocol(
+                "complete_mmio_read() called with no device read waiting",
+            )
+            .into());
         }
         self.read_pending = false;
         lock(&self.log).mmio_completions.push((self.id, value));
@@ -266,7 +276,10 @@ mod tests {
         assert!(vcpu.run().is_err(), "read left uncompleted");
         vcpu.complete_mmio_read(5).unwrap();
         assert_eq!(vcpu.run().unwrap(), VcpuExit::Shutdown);
-        assert_eq!(vcpu.run(), Err(Error::ScriptExhausted { vcpu: 0 }));
+        assert_eq!(
+            vcpu.run(),
+            Err(Error::from(ErrorKind::MockScriptExhausted { vcpu: 0 }))
+        );
     }
 
     #[test]

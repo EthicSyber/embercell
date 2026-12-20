@@ -4,18 +4,18 @@ version = 4
 
 [[package]]
 name = "embercell"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "embercell-core",
 ]
 
 [[package]]
 name = "embercell-core"
-version = "0.0.6"
+version = "0.0.7"
 
 [[package]]
 name = "embercell-hvf"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "embercell-core",
 ]

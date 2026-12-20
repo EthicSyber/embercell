@@ -16,6 +16,11 @@
 //! [`seeds`] gives each target well-formed starting inputs, so the fuzzer
 //! begins inside the interesting paths rather than at the first check.
 
+#![allow(
+    clippy::expect_used,
+    reason = "a fuzz target stops loudly on a broken invariant: that is how the fuzzer finds bugs"
+)]
+
 use std::sync::{Arc, Mutex};
 
 use crate::arch::aarch64::Reg;
@@ -564,7 +569,7 @@ mod tests {
             for seed in &own {
                 target(seed);
             }
-            for _ in 0..2_000 {
+            for _ in 0..crate::testutil::scaled(2_000) {
                 // Random bytes.
                 let len = rng.below(600) as usize;
                 let input: Vec<u8> = (0..len).map(|_| rng.next_u64() as u8).collect();

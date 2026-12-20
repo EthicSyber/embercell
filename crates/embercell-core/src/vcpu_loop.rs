@@ -17,7 +17,7 @@
 use crate::arch::aarch64::Reg;
 use crate::arch::aarch64::esr::{self, DataAbort, Exception};
 use crate::backend::{MmioKind, Vcpu, VcpuExit};
-use crate::error::{Error, Result};
+use crate::error::{Error, ErrorKind, Result};
 use crate::mmio::{MmioBus, Routed};
 
 /// Size of every ARM64 instruction, which the program counter steps over.
@@ -60,7 +60,7 @@ pub fn run_vcpu<V: Vcpu + ?Sized>(
             VcpuExit::Mmio(access) => {
                 let len = usize::from(access.len);
                 if len > 8 {
-                    return Err(Error::InvalidSize { len: len as u64 });
+                    return Err(Error::from(ErrorKind::InvalidSize { len: len as u64 }));
                 }
                 let routed = match access.kind {
                     MmioKind::Read => {
@@ -506,7 +506,7 @@ mod tests {
     #[test]
     fn random_raw_aborts_never_panic() {
         let mut rng = crate::testutil::Rng::new(0x000a_b047);
-        for _ in 0..20_000 {
+        for _ in 0..crate::testutil::scaled(20_000) {
             let syndrome =
                 (u64::from(esr::class::DABT_LOWER) << 26) | (rng.next_u64() & 0x03ff_ffff);
             let addr = match rng.below(3) {

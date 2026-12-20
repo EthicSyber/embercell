@@ -5,7 +5,7 @@
 
 pub mod esr;
 
-use crate::error::{Error, Result};
+use crate::error::{Error, ErrorKind, Result};
 
 /// A guest CPU register that a backend can read or write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -27,7 +27,7 @@ impl Reg {
         if n < Self::GPR_COUNT {
             Ok(Reg::X(n))
         } else {
-            Err(Error::InvalidRegister)
+            Err(Error::from(ErrorKind::InvalidRegister))
         }
     }
 
@@ -36,7 +36,7 @@ impl Reg {
     pub fn index(self) -> Result<usize> {
         match self {
             Reg::X(n) if n < Self::GPR_COUNT => Ok(usize::from(n)),
-            Reg::X(_) => Err(Error::InvalidRegister),
+            Reg::X(_) => Err(Error::from(ErrorKind::InvalidRegister)),
             Reg::Pc => Ok(31),
             Reg::Pstate => Ok(32),
         }
@@ -58,8 +58,11 @@ mod tests {
     fn x_registers_are_checked() {
         assert_eq!(Reg::x(0), Ok(Reg::X(0)));
         assert_eq!(Reg::x(30), Ok(Reg::X(30)));
-        assert_eq!(Reg::x(31), Err(Error::InvalidRegister));
-        assert_eq!(Reg::X(31).index(), Err(Error::InvalidRegister));
+        assert_eq!(Reg::x(31), Err(Error::from(ErrorKind::InvalidRegister)));
+        assert_eq!(
+            Reg::X(31).index(),
+            Err(Error::from(ErrorKind::InvalidRegister))
+        );
     }
 
     #[test]

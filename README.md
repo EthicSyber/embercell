@@ -9,11 +9,12 @@ through Apple's Hypervisor.framework, later on Linux through KVM, with every
 device written by hand and fuzzed every step of the way. The sibling of
 brightkiln, EthicSyber's graphics and media library.
 
-Status: **groundwork** (0.0.6). The OS-independent core, the backend
+Status: **groundwork** (0.0.7). The OS-independent core, the backend
 interface, a scripted mock backend, the ARM64 exception decoder, the
 device-tree writer and reader, the PL011 serial port, the kernel image
 loader, virtqueues, the virtio-mmio transport and the virtio entropy device
-are in place, tested and fuzzed. No real guest
+are in place, tested and fuzzed. Every error carries a code, the values
+involved, what was being done and how to fix it ([docs/ERRORS.md](docs/ERRORS.md)). No real guest
 runs yet; version 0.1 adds the Hypervisor.framework backend and the first
 real guest.
 
@@ -55,8 +56,9 @@ brightkiln, nothing else. Every parser of guest-controlled data is fuzzed in
 the version that adds it. `unsafe` lives only in `embercell-core`'s
 `memory.rs` and each backend's `ffi` module. The details are in
 [docs/CONVENTIONS.md](docs/CONVENTIONS.md), the design in
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and the plan in
-[ROADMAP.md](ROADMAP.md).
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), what is trusted in
+[docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), why things are as they are in
+[docs/decisions/](docs/decisions/), and the plan in [ROADMAP.md](ROADMAP.md).
 
 ## License
 

@@ -411,7 +411,7 @@ mod tests {
     fn random_register_traffic_keeps_the_line_consistent() {
         let (mut u, irq) = uart();
         let mut rng = Rng::new(0x0011);
-        for _ in 0..100_000 {
+        for _ in 0..crate::testutil::scaled(100_000) {
             // Half on real registers (0x00 to 0x48), half anywhere.
             let offset = match rng.below(2) {
                 0 => 4 * rng.below(19),
@@ -434,10 +434,13 @@ mod tests {
             assert_eq!(u.interrupt_pending(), expected);
             assert!(u.rx.len() <= FIFO_DEPTH);
         }
-        assert!(
-            u.sink().len() > 500,
-            "plenty of bytes were sent: {}",
-            u.sink().len()
-        );
+        // Too few iterations under Miri to count on.
+        if !cfg!(miri) {
+            assert!(
+                u.sink().len() > 500,
+                "plenty of bytes were sent: {}",
+                u.sink().len()
+            );
+        }
     }
 }

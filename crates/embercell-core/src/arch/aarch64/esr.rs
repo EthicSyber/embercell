@@ -487,7 +487,7 @@ mod tests {
     #[test]
     fn data_aborts_round_trip() {
         let mut rng = Rng::new(0x0e5e);
-        for _ in 0..100_000 {
+        for _ in 0..crate::testutil::scaled(100_000) {
             let iss = (rng.next_u64() as u32) & 0x01ff_ffff;
             // Bits 13 and 12:11 (VNCR, SET) are not modelled; clear them.
             let iss = iss & !(0b111 << 11);
@@ -502,7 +502,7 @@ mod tests {
     #[test]
     fn sysreg_accesses_round_trip() {
         let mut rng = Rng::new(0x5e5);
-        for _ in 0..100_000 {
+        for _ in 0..crate::testutil::scaled(100_000) {
             let iss = (rng.next_u64() as u32) & 0x003f_ffff;
             let esr = (u64::from(class::SYSREG64) << 26) | (1 << 25) | u64::from(iss);
             let Exception::SysReg(access) = decode(esr) else {
@@ -517,7 +517,7 @@ mod tests {
     #[test]
     fn decode_is_total() {
         let mut rng = Rng::new(0xdec0de);
-        for _ in 0..1_000_000 {
+        for _ in 0..crate::testutil::scaled(1_000_000) {
             let esr = rng.next_u64();
             let exception = decode(esr);
             if let Exception::Other { class, iss: bits } = exception {

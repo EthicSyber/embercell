@@ -4,7 +4,7 @@ members = ["crates/embercell-core", "crates/embercell-hvf", "crates/embercell"]
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.0.6"
+version = "0.0.7"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
@@ -20,3 +20,16 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
+# Library code never panics: every failure is an embercell Error. Tests may
+# unwrap (see clippy.toml); a deliberate exception carries an #[allow] with
+# its reason.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+
+# Arithmetic overflow panics in release builds too, instead of wrapping
+# silently: an overflow is always a bug, and a loud one is found.
+[profile.release]
+overflow-checks = true

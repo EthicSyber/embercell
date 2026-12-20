@@ -13,6 +13,19 @@
 //! this API never lends references: every read copies the bytes out once,
 //! and the caller works only on its copy.
 //!
+//! # Why every byte is copied atomically
+//!
+//! Guest RAM is shared: the guest's vCPUs, and several host threads, can
+//! read and write the same bytes at the same moment. In Rust's memory model,
+//! two threads touching the same memory with ordinary loads and stores, one
+//! of them writing, is undefined behaviour: the compiler may assume the
+//! bytes cannot change and, for example, read them twice. So every copy goes
+//! byte by byte through relaxed atomic operations ([`AtomicU8`]). Relaxed
+//! byte atomics compile to plain byte loads and stores on ARM64 and x86-64,
+//! so this costs nothing in correctness and little in speed; using one
+//! access size everywhere also avoids mixed-size atomic accesses, which the
+//! model does not allow to race. (Decision record 0002.)
+//!
 //! # Regions
 //!
 //! Guest RAM is one or more regions, each placed at a guest physical address.
@@ -22,9 +35,10 @@
 //! a gap is refused, like real hardware would fault.
 
 use core::ptr::NonNull;
+use core::sync::atomic::{AtomicU8, Ordering};
 use std::alloc::{self, Layout};
 
-use crate::error::{Error, Result};
+use crate::error::{Error, ErrorKind, Result};
 
 /// Alignment and size step for memory regions: 16 KiB.
 pub const GRANULE: u64 = 16 * 1024;
@@ -53,28 +67,29 @@ struct Region {
 
 impl Region {
     fn layout(len: u64) -> Result<Layout> {
-        let size = usize::try_from(len).map_err(|_| Error::InvalidSize { len })?;
-        Layout::from_size_align(size, GRANULE as usize).map_err(|_| Error::InvalidSize { len })
+        let size = usize::try_from(len).map_err(|_| Error::from(ErrorKind::InvalidSize { len }))?;
+        Layout::from_size_align(size, GRANULE as usize)
+            .map_err(|_| Error::from(ErrorKind::InvalidSize { len }))
     }
 
     fn new(start: u64, len: u64) -> Result<Region> {
         if len == 0 || len > MAX_REGION || len % GRANULE != 0 {
-            return Err(Error::InvalidSize { len });
+            return Err(Error::from(ErrorKind::InvalidSize { len }));
         }
         if start % GRANULE != 0 {
-            return Err(Error::Unaligned {
+            return Err(Error::from(ErrorKind::Unaligned {
                 value: start,
                 align: GRANULE,
-            });
+            }));
         }
         if start.checked_add(len).is_none() {
-            return Err(Error::OutOfBounds { addr: start, len });
+            return Err(Error::from(ErrorKind::OutOfBounds { addr: start, len }));
         }
         let layout = Self::layout(len)?;
         // SAFETY: `layout` has a non-zero size (checked above) and a valid,
         // power-of-two alignment (`Layout::from_size_align` succeeded).
         let ptr = unsafe { alloc::alloc_zeroed(layout) };
-        let host = NonNull::new(ptr).ok_or(Error::OutOfHostMemory { len })?;
+        let host = NonNull::new(ptr).ok_or(Error::from(ErrorKind::OutOfHostMemory { len }))?;
         Ok(Region { start, len, host })
     }
 
@@ -133,10 +148,10 @@ pub struct GuestMemory {
 // handed out as references, only used for bounds-checked copies, so moving
 // it to another thread is sound.
 unsafe impl Send for GuestMemory {}
-// SAFETY: concurrent `read`/`write` calls copy bytes through raw pointers and
-// never create Rust references into guest RAM. Guest RAM is shared with the
-// guest anyway, which can change it at any time; callers get copies and
-// treat every value as untrusted.
+// SAFETY: concurrent `read`/`write`/`fill` calls touch guest RAM only through
+// relaxed `AtomicU8` operations, so they never race in Rust's memory model.
+// Guest RAM is shared with the guest anyway, which can change it at any
+// time; callers get copies and treat every value as untrusted.
 unsafe impl Sync for GuestMemory {}
 
 impl GuestMemory {
@@ -151,7 +166,7 @@ impl GuestMemory {
                 .iter()
                 .any(|r| region.start < r.end() && r.start < region.end());
             if clash {
-                return Err(Error::Overlap { start, len });
+                return Err(Error::from(ErrorKind::Overlap { start, len }));
             }
             regions.push(region);
         }
@@ -181,7 +196,7 @@ impl GuestMemory {
         i.checked_sub(1)
             .and_then(|i| self.regions.get(i))
             .and_then(|r| r.offset_of(addr, len).map(|off| (r, off)))
-            .ok_or(Error::OutOfBounds { addr, len })
+            .ok_or(Error::from(ErrorKind::OutOfBounds { addr, len }))
     }
 
     /// Check that `[addr, addr + len)` lies inside one region of guest RAM,
@@ -190,18 +205,26 @@ impl GuestMemory {
         self.locate(addr.0, len).map(|_| ())
     }
 
+    /// The atomic byte at `off` in `region`.
+    ///
+    /// # Safety
+    ///
+    /// `off` must be less than the region's length.
+    unsafe fn byte(region: &Region, off: usize) -> &AtomicU8 {
+        // SAFETY: the caller keeps `off` inside the region's live allocation,
+        // which lasts as long as `&region` does. Every access to guest RAM
+        // from Rust goes through `AtomicU8` (this function is the only way
+        // in), so no non-atomic access can race with it, and `u8` needs no
+        // alignment.
+        unsafe { AtomicU8::from_ptr(region.host.as_ptr().add(off)) }
+    }
+
     /// Copy guest bytes at `addr` into `buf`.
     pub fn read(&self, addr: GuestAddress, buf: &mut [u8]) -> Result<()> {
         let (region, off) = self.locate(addr.0, buf.len() as u64)?;
-        // SAFETY: `locate` proved `off + buf.len()` lies inside the region's
-        // live allocation. `buf` is a separate Rust buffer, so the ranges
-        // cannot overlap. No reference into guest RAM is created.
-        unsafe {
-            core::ptr::copy_nonoverlapping(
-                region.host.as_ptr().add(off),
-                buf.as_mut_ptr(),
-                buf.len(),
-            );
+        for (i, out) in buf.iter_mut().enumerate() {
+            // SAFETY: `locate` proved `off + buf.len()` lies inside the region.
+            *out = unsafe { Self::byte(region, off + i) }.load(Ordering::Relaxed);
         }
         Ok(())
     }
@@ -209,14 +232,20 @@ impl GuestMemory {
     /// Copy `data` into guest RAM at `addr`.
     pub fn write(&self, addr: GuestAddress, data: &[u8]) -> Result<()> {
         let (region, off) = self.locate(addr.0, data.len() as u64)?;
-        // SAFETY: as in `read`, the destination range is inside the live
-        // allocation and cannot overlap `data`.
-        unsafe {
-            core::ptr::copy_nonoverlapping(
-                data.as_ptr(),
-                region.host.as_ptr().add(off),
-                data.len(),
-            );
+        for (i, &value) in data.iter().enumerate() {
+            // SAFETY: `locate` proved `off + data.len()` lies inside the region.
+            unsafe { Self::byte(region, off + i) }.store(value, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+
+    /// Fill `len` bytes at `addr` with `value`, without a source buffer.
+    pub fn fill(&self, addr: GuestAddress, value: u8, len: u64) -> Result<()> {
+        let (region, off) = self.locate(addr.0, len)?;
+        // `locate` proved the range fits in the region, so in usize too.
+        for i in 0..len as usize {
+            // SAFETY: `locate` proved `off + len` lies inside the region.
+            unsafe { Self::byte(region, off + i) }.store(value, Ordering::Relaxed);
         }
         Ok(())
     }
@@ -317,7 +346,7 @@ mod tests {
         let g = GRANULE;
         assert_eq!(
             GuestMemory::new(&[(GuestAddress(RAM), 0)]).err(),
-            Some(Error::InvalidSize { len: 0 })
+            Some(Error::from(ErrorKind::InvalidSize { len: 0 }))
         );
         assert!(GuestMemory::new(&[(GuestAddress(RAM), g + 1)]).is_err());
         assert!(GuestMemory::new(&[(GuestAddress(RAM + 1), g)]).is_err());
@@ -325,10 +354,10 @@ mod tests {
         assert!(GuestMemory::new(&[(GuestAddress(u64::MAX - g + 1), g)]).is_err());
         assert_eq!(
             GuestMemory::new(&[(GuestAddress(RAM), 2 * g), (GuestAddress(RAM + g), g)]).err(),
-            Some(Error::Overlap {
+            Some(Error::from(ErrorKind::Overlap {
                 start: RAM + g,
                 len: g
-            })
+            }))
         );
     }
 
@@ -352,7 +381,7 @@ mod tests {
         };
         let mut rng = Rng::new(0x0000_e1be_ce11);
         let mut buf = [0u8; 64];
-        for _ in 0..200_000 {
+        for _ in 0..crate::testutil::scaled(200_000) {
             let addr = match rng.below(4) {
                 0 => rng.next_u64(),
                 _ => RAM - 64 + rng.below(12 * GRANULE),
@@ -372,7 +401,7 @@ mod tests {
             .map(|t| {
                 let mem = mem.clone();
                 std::thread::spawn(move || {
-                    for i in 0..1000u64 {
+                    for i in 0..crate::testutil::scaled(1000) {
                         mem.write_u64(GuestAddress(RAM + t * 8), i).unwrap();
                     }
                 })
@@ -382,7 +411,10 @@ mod tests {
             w.join().unwrap();
         }
         for t in 0..4u64 {
-            assert_eq!(mem.read_u64(GuestAddress(RAM + t * 8)).unwrap(), 999);
+            assert_eq!(
+                mem.read_u64(GuestAddress(RAM + t * 8)).unwrap(),
+                crate::testutil::scaled(1000) - 1
+            );
         }
     }
 }

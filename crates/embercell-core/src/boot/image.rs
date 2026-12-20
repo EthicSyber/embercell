@@ -25,7 +25,7 @@
 //! Debian's ARM64 packages, or an EFI "zboot" wrapper. Those are recognised
 //! and reported, so the error says what to do.
 
-use crate::error::{Error, Result};
+use crate::error::{ErrorKind, Result};
 use crate::memory::{GuestAddress, GuestMemory};
 
 /// Size of the header.
@@ -81,20 +81,17 @@ impl ImageHeader {
     /// Read the header at the start of `image`.
     pub fn parse(image: &[u8]) -> Result<ImageHeader> {
         if image.starts_with(&[0x1f, 0x8b]) {
-            return Err(Error::Unsupported(
-                "gzip-compressed kernel: decompress it first (gunzip)",
-            ));
+            return Err(ErrorKind::KernelGzip.into());
         }
         if image.len() >= 8 && &image[..2] == b"MZ" && &image[4..8] == b"zimg" {
-            return Err(Error::Unsupported(
-                "EFI zboot-compressed kernel: extract the Image inside it first",
-            ));
+            return Err(ErrorKind::KernelZboot.into());
         }
         let header = image
             .get(..HEADER_SIZE)
-            .ok_or(Error::InvalidKernel("shorter than its header"))?;
-        if le32(header, 0x38) != MAGIC {
-            return Err(Error::InvalidKernel("no ARM64 Image magic"));
+            .ok_or(ErrorKind::KernelTruncated { len: image.len() })?;
+        let magic = le32(header, 0x38);
+        if magic != MAGIC {
+            return Err(ErrorKind::KernelNotImage { magic }.into());
         }
         let flags = le64(header, 0x18);
         Ok(ImageHeader {
@@ -142,7 +139,7 @@ pub fn plan(
     ram_size: u64,
 ) -> Result<Placement> {
     if header.big_endian {
-        return Err(Error::Unsupported("big-endian kernel"));
+        return Err(ErrorKind::KernelBigEndian.into());
     }
     let (text_offset, size) = if header.image_size == 0 {
         (LEGACY_TEXT_OFFSET, file_len)
@@ -150,9 +147,13 @@ pub fn plan(
         (header.text_offset, header.image_size)
     };
     if size < file_len {
-        return Err(Error::InvalidKernel("image_size is smaller than the file"));
+        return Err(ErrorKind::KernelSizeMismatch {
+            image_size: size,
+            file_len,
+        }
+        .into());
     }
-    let too_big = Error::InvalidKernel("kernel does not fit in RAM");
+    let too_big = ErrorKind::KernelTooBig { size, ram_size };
     let ram_end = ram_start.checked_add(ram_size).ok_or(too_big.clone())?;
     let base = ram_start
         .checked_add(BASE_ALIGN - 1)
@@ -161,7 +162,7 @@ pub fn plan(
     let load = base.checked_add(text_offset).ok_or(too_big.clone())?;
     let end = load.checked_add(size).ok_or(too_big.clone())?;
     if end > ram_end {
-        return Err(too_big);
+        return Err(too_big.into());
     }
     Ok(Placement {
         load: GuestAddress(load),
@@ -181,13 +182,8 @@ pub fn load(
     let header = ImageHeader::parse(image)?;
     let placement = plan(&header, image.len() as u64, ram_start, ram_size)?;
     memory.write(placement.load, image)?;
-    let mut at = placement.load.0 + image.len() as u64;
-    let zeros = [0u8; 4096];
-    while at < placement.end().0 {
-        let n = (placement.end().0 - at).min(zeros.len() as u64);
-        memory.write(GuestAddress(at), &zeros[..n as usize])?;
-        at += n;
-    }
+    let bss = placement.load.0 + image.len() as u64;
+    memory.fill(GuestAddress(bss), 0, placement.end().0 - bss)?;
     Ok(placement)
 }
 
@@ -233,21 +229,24 @@ mod tests {
 
     #[test]
     fn explains_compressed_kernels() {
+        let kind = |r: Result<ImageHeader>| r.unwrap_err().kind().clone();
         let gz = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0];
-        assert!(
-            matches!(ImageHeader::parse(&gz), Err(Error::Unsupported(m)) if m.contains("gunzip"))
-        );
+        assert_eq!(kind(ImageHeader::parse(&gz)), ErrorKind::KernelGzip);
+        let err = ImageHeader::parse(&gz).unwrap_err();
+        assert!(err.entry().fix.contains("gunzip"), "the fix says how");
         let zboot = *b"MZ\0\0zimg";
-        assert!(
-            matches!(ImageHeader::parse(&zboot), Err(Error::Unsupported(m)) if m.contains("zboot"))
+        assert_eq!(kind(ImageHeader::parse(&zboot)), ErrorKind::KernelZboot);
+        let mut not_image = [0u8; 64];
+        not_image[0x38..0x3c].copy_from_slice(b"ELF!");
+        assert_eq!(
+            kind(ImageHeader::parse(&not_image)),
+            ErrorKind::KernelNotImage {
+                magic: u32::from_le_bytes(*b"ELF!")
+            }
         );
         assert_eq!(
-            ImageHeader::parse(&[0u8; 64]),
-            Err(Error::InvalidKernel("no ARM64 Image magic"))
-        );
-        assert_eq!(
-            ImageHeader::parse(&[0u8; 63]),
-            Err(Error::InvalidKernel("shorter than its header"))
+            kind(ImageHeader::parse(&[0u8; 63])),
+            ErrorKind::KernelTruncated { len: 63 }
         );
     }
 
@@ -272,19 +271,26 @@ mod tests {
             plan(&h, 64, RAM, ram)
         };
         assert!(fits(4 * MIB, 4 * MIB).is_ok(), "exactly fills RAM");
+        let kind = |r: Result<Placement>| r.unwrap_err().kind().clone();
         assert_eq!(
-            fits(4 * MIB + 1, 4 * MIB),
-            Err(Error::InvalidKernel("kernel does not fit in RAM"))
+            kind(fits(4 * MIB + 1, 4 * MIB)),
+            ErrorKind::KernelTooBig {
+                size: 4 * MIB + 1,
+                ram_size: 4 * MIB
+            }
         );
         let small = ImageHeader::parse(&header(0, 100, 0xa)).unwrap();
         assert_eq!(
-            plan(&small, 200, RAM, 64 * MIB),
-            Err(Error::InvalidKernel("image_size is smaller than the file"))
+            kind(plan(&small, 200, RAM, 64 * MIB)),
+            ErrorKind::KernelSizeMismatch {
+                image_size: 100,
+                file_len: 200
+            }
         );
         let be = ImageHeader::parse(&header(0, MIB, 0xb)).unwrap();
         assert_eq!(
-            plan(&be, 64, RAM, 64 * MIB),
-            Err(Error::Unsupported("big-endian kernel"))
+            kind(plan(&be, 64, RAM, 64 * MIB)),
+            ErrorKind::KernelBigEndian
         );
         let huge = ImageHeader::parse(&header(u64::MAX - 10, MIB, 0xa)).unwrap();
         assert!(plan(&huge, 64, RAM, 64 * MIB).is_err());
@@ -320,7 +326,7 @@ mod tests {
     #[test]
     fn random_headers_never_panic() {
         let mut rng = Rng::new(0x1a6e);
-        for _ in 0..200_000 {
+        for _ in 0..crate::testutil::scaled(200_000) {
             let mut bytes: Vec<u8> = (0..rng.below(80)).map(|_| rng.next_u64() as u8).collect();
             if rng.below(2) == 0 && bytes.len() >= HEADER_SIZE {
                 bytes[0x38..0x3c].copy_from_slice(&MAGIC.to_le_bytes());

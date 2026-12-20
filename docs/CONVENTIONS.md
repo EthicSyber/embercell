@@ -24,12 +24,33 @@ shipped.
   checks its rules, seeds in `fuzz_targets::seeds`, and a wrapper in
   `fuzz/fuzz_targets/`. Run `scripts/fuzz.sh` before a version is done.
 
+## Errors
+
+- Every failure is an `embercell_core::Error`. A new failure gets an
+  `ErrorKind` with the values involved and a catalogue entry (code, title,
+  audience, why, fix) in `error.rs`; then regenerate `docs/ERRORS.md` with
+  `cargo run -p embercell -- errors > docs/ERRORS.md`.
+- Add context where a failure crosses a layer: `.context("loading the
+  kernel")`. Say what was being done, not that it failed.
+- Library code never `unwrap`s, `expect`s or `panic!`s (clippy denies it).
+  A deliberate exception carries `#[allow(..., reason = "...")]`.
+- Guest misbehaviour is a guest fault: it stops the device, is recorded, and
+  never stops embercell (decision 0007).
+
 ## Unsafe
 
 `unsafe` is allowed only in `embercell-core/src/memory.rs` and in each
 backend's `ffi` module. Every `unsafe` block carries a `// SAFETY:` comment
 (enforced by clippy), and `test_all.sh` fails if `unsafe` appears anywhere
-else.
+else. Miri checks the core's tests for undefined behaviour when nightly is
+installed.
+
+## Design documents
+
+`docs/THREAT_MODEL.md` says what is trusted and which code defends each
+boundary; its checklist applies to every change. `docs/decisions/` records
+the choices that shape embercell; a change that reverses one adds a new
+record.
 
 ## Threads
 

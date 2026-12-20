@@ -5,6 +5,12 @@
 //! `brew install dtc` on macOS, `apt install device-tree-compiler` on Debian
 //! and Ubuntu.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test helpers: a failure to run dtc fails the test"
+)]
+
 use std::io::Write;
 use std::process::{Command, Stdio};
 
