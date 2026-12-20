@@ -18,8 +18,8 @@ How embercell's tests are run, measured and kept honest.
 | Miri | the core's unit tests under the Rust interpreter, strict provenance | `test_all.sh` with nightly, CI |
 | Fuzzing | `embercell_core::fuzz_targets`, eight targets | briefly in the unit tests; `scripts/fuzz.sh` and CI on nightly |
 | Fuzz corpus | `fuzz/seeds/`, replayed by `tests/fuzz_corpus.rs` | every test run, stable Rust |
-| Coverage | `scripts/coverage.sh` | by hand, after a version's code is in |
-| Mutation testing | `scripts/mutants.sh` | by hand, after a version's code is in |
+| Coverage | `scripts/coverage.sh` | manually, after a version's code is in |
+| Mutation testing | `scripts/mutants.sh` | manually, after a version's code is in |
 
 ## Mutation testing
 

@@ -61,6 +61,11 @@ sealed steel cell (`#3f4c5d`, `#2e3745`) on night (`#0f1217`).
   start with the mark (`docs/assets/embercell-mark.png`) and the same
   navigation line; copy it from a neighbouring page for a new one.
   `docs/ERRORS.md` gets it from the catalogue generator.
+- **Website.** `site/index.html`, a single page with no
+  frameworks or web fonts, built with the API docs by `scripts/site.sh`
+  into `target/site` and published to GitHub Pages by
+  `.github/workflows/pages.yml`. Every number on it comes from a real run;
+  update them when a version changes them.
 - **Images.** The banner, logo, wordmark and social preview are in
   `docs/assets/`, as supplied; the mark is the logo cut out of its black
   background at 64 and 128 pixels.

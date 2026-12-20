@@ -5,9 +5,11 @@
 
 # embercell
 
+**[ethicsyber.github.io/embercell](https://ethicsyber.github.io/embercell/)**
+
 An in-house Type-2 hypervisor in Rust. It runs ARM64 Linux guests on macOS
 through Apple's Hypervisor.framework, later on Linux through KVM, with every
-device written by hand and fuzzed every step of the way. The sibling of
+device written in-house and fuzzed every step of the way. The sibling of
 brightkiln, EthicSyber's graphics and media library.
 
 Status: **foundation** (0.1). The first real guest runs on Hypervisor.framework
@@ -19,6 +21,13 @@ loader, virtqueues, the virtio-mmio transport and the virtio entropy device
 are in place, tested and fuzzed. Every error carries a code, the values
 involved, what was being done and how to fix it ([docs/ERRORS.md](docs/ERRORS.md)). Next, 0.2
 handles CPU exceptions and power-off, on the way to booting Linux in 0.3.
+
+## How it is built
+
+embercell is built by EthicSyber together with Claude, Anthropic's AI
+model. Each version is planned together, written together, and must pass
+`scripts/test_all.sh` on EthicSyber's Mac, real guest included, before it
+is pushed.
 
 ## Try it
 

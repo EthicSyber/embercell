@@ -38,7 +38,7 @@ ships with tests, docs and a demo, and counts as done when
   tests for what survived, CI on macOS with Miri and short fuzzing, and a
   committed, minimized fuzz corpus.
 
-- **0.1, foundation on the Mac**: hand-written Hypervisor.framework
+- **0.1, foundation on the Mac**: in-house Hypervisor.framework
   bindings behind safe wrappers, the HVF backend, codesigning through a
   cargo runner, and the first real guest: eight ARM64 instructions printing
   through the PL011.

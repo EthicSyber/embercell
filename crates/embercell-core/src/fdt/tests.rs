@@ -267,7 +267,7 @@ fn two_children_with_one_name_are_refused() {
         "two child nodes with the same name"
     );
 
-    // The reader refuses one made by hand: children "cpu@0" and "cpu@1",
+    // The reader refuses one built directly: children "cpu@0" and "cpu@1",
     // then the second renamed to the first. Names and padding stay the
     // same length, so nothing else in the blob moves.
     let mut root = Node::new("");
@@ -564,7 +564,7 @@ fn writer_and_reader_limit_depth() {
         "nodes nested too deeply"
     );
 
-    // A hand-built blob one level too deep is refused by the reader too.
+    // A blob built byte by byte, one level too deep, is refused by the reader too.
     let mut deep = blob.clone();
     let struct_off = u32::from_be_bytes(deep[8..12].try_into().unwrap()) as usize;
     // Wrap the whole structure in one more node: BEGIN_NODE "n" ... END_NODE.

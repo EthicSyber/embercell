@@ -12,10 +12,15 @@
   offline. Every Markdown page starts with the mark and a shared navigation
   line, and `docs/ERRORS.md` is generated with it. `test_all.sh` checks the
   rustdoc header is current. See "Look" in `docs/CONVENTIONS.md`.
+- **A website**, published to GitHub Pages: a single page, with no frameworks, that
+  replays the hello guest's real run instruction by instruction, shows the
+  cell's layers, the path of one device access, the latest measurements, a
+  real error report and the roadmap, with the themed API docs under `/api`.
+  `scripts/site.sh` builds it into `target/site` to preview.
 
 ## 0.1, foundation on the Mac (2026-12-20)
 
-- **Hypervisor.framework backend** (`embercell-hvf`). Hand-written bindings
+- **Hypervisor.framework backend** (`embercell-hvf`). In-house bindings
   for the nine framework functions embercell calls, in one `ffi.rs`, behind
   two safe types: the VM owns the guest memory it maps, and each vCPU keeps
   its VM alive and cannot leave its thread. One VM per process, as the

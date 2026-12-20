@@ -1,7 +1,7 @@
 <p align="center"><a href="../../README.md"><img src="../../docs/assets/embercell-mark.png" alt="embercell" width="56"></a><br>
 <sub><a href="../../README.md">README</a> · <a href="../../ROADMAP.md">Roadmap</a> · <a href="../../CHANGELOG.md">Changelog</a> · <a href="../../docs/ARCHITECTURE.md">Architecture</a> · <a href="../../docs/CONVENTIONS.md">Conventions</a> · <a href="../../docs/TESTING.md">Testing</a> · <a href="../../docs/THREAT_MODEL.md">Threat model</a> · <a href="../../docs/ERRORS.md">Errors</a> · <a href="../../docs/decisions/README.md">Decisions</a></sub></p>
 
-# 0008: Hand-written Hypervisor.framework bindings behind safe wrappers
+# 0008: In-house Hypervisor.framework bindings behind safe wrappers
 
 **Decision.** embercell declares the nine Hypervisor.framework functions it
 calls itself (`crates/embercell-hvf/src/ffi.rs`), from Apple's headers, and

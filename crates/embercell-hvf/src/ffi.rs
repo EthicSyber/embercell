@@ -1,4 +1,4 @@
-//! Hand-written bindings to Hypervisor.framework, and the safe wrappers
+//! In-house bindings to Hypervisor.framework, and the safe wrappers
 //! around them. The only place in this crate allowed to use `unsafe`.
 //!
 //! The declarations follow Apple's headers (`Hypervisor/hv_vm.h`,

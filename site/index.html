@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>embercell: an in-house hypervisor in Rust</title>
+<meta name="description" content="An in-house Type-2 hypervisor in Rust. It runs ARM64 guests on Apple Silicon through Hypervisor.framework, with every device written from scratch and fuzzed at every step.">
+<meta property="og:title" content="embercell">
+<meta property="og:description" content="An in-house hypervisor in Rust: ARM64 guests on Apple Silicon, every device written from scratch and fuzzed.">
+<meta property="og:image" content="https://ethicsyber.github.io/embercell/assets/embercell-social-preview.jpg">
+<meta property="og:url" content="https://ethicsyber.github.io/embercell/">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#000000">
+<link rel="icon" type="image/png" href="assets/embercell-mark-64.png">
+<style>
+  :root {
+    --black: #000;
+    --steel: #3f4c5d;
+    --steel-deep: #2e3745;
+    --steel-dark: #161b22;
+    --ember: #ff8d01;
+    --glow: #ffc266;
+    --text: #e3e6eb;
+    --muted: #8a94a3;
+    --sans: "Avenir Next", "Avenir", "Futura", "Segoe UI", "Helvetica Neue", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", "Menlo", "Cascadia Mono", "DejaVu Sans Mono", monospace;
+    --measure: 66ch;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--black); color: var(--text); font: 400 17px/1.6 var(--sans); -webkit-text-size-adjust: 100%; }
+  body { margin: 0; }
+  a { color: var(--glow); text-underline-offset: 3px; }
+  a:hover { color: var(--ember); }
+  :focus-visible { outline: 2px solid var(--ember); outline-offset: 3px; border-radius: 2px; }
+  code, pre, kbd { font-family: var(--mono); font-size: 0.86em; }
+  p code, li code, td code { color: var(--glow); }
+  .wrap { width: min(1120px, 100% - 48px); margin-inline: auto; }
+
+  /* Top bar */
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 22px 0; }
+  .brand { display: flex; align-items: center; gap: 12px; color: var(--text); text-decoration: none; font-weight: 600; font-size: 1.15rem; letter-spacing: 0.01em; }
+  .brand img { width: 36px; height: 36px; }
+  .bar nav { display: flex; gap: 26px; flex-wrap: wrap; }
+  .bar nav a { color: var(--muted); text-decoration: none; font-weight: 500; }
+  .bar nav a:hover { color: var(--text); }
+
+  /* Hero */
+  .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: 56px; align-items: center; padding: 64px 0 96px; }
+  h1 { font-size: clamp(2.5rem, 5.2vw, 4.1rem); line-height: 1.04; letter-spacing: -0.025em; font-weight: 700; margin: 0 0 24px; }
+  .lede { font-size: 1.16rem; color: #c9ced6; max-width: 34em; margin: 0 0 18px; }
+  .status { color: var(--muted); margin: 0 0 34px; }
+  .status strong { color: var(--text); font-weight: 600; }
+  .actions { display: flex; gap: 14px; flex-wrap: wrap; }
+  .button { display: inline-block; padding: 12px 22px; border-radius: 6px; font-weight: 600; text-decoration: none; border: 1px solid var(--steel); color: var(--text); }
+  .button:hover { color: var(--text); border-color: var(--glow); }
+  .button.primary { background: var(--ember); border-color: var(--ember); color: #160b00; }
+  .button.primary:hover { background: var(--glow); border-color: var(--glow); color: #160b00; }
+
+  /* The replay: the one bold thing */
+  .machine { border: 1px solid var(--steel-deep); border-radius: 10px; background: #07090c; box-shadow: 0 0 0 1px #000, 0 30px 80px -30px rgba(255, 141, 1, 0.28); overflow: hidden; }
+  .machine-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--steel-deep); color: var(--muted); font-size: 0.85rem; }
+  .replay { background: none; border: 1px solid var(--steel); color: var(--text); font: 600 0.8rem var(--sans); padding: 6px 12px; border-radius: 5px; cursor: pointer; }
+  .replay:hover { border-color: var(--glow); }
+  .machine-body { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+  .listing { margin: 0; padding: 14px 0; list-style: none; font-family: var(--mono); font-size: 0.8rem; line-height: 1.95; border-right: 1px solid var(--steel-deep); }
+  .listing li { display: grid; grid-template-columns: 3.4em 1fr; padding: 0 16px 0 14px; color: var(--muted); border-left: 3px solid transparent; }
+  .listing li .addr { color: #5b6676; }
+  .listing li.pc { color: var(--text); background: rgba(255, 141, 1, 0.12); border-left-color: var(--ember); }
+  .listing li.pc .addr { color: var(--glow); }
+  .listing li.exit { color: #160b00; background: var(--ember); border-left-color: var(--glow); }
+  .listing li.exit .addr { color: #3a1d00; }
+  .side { display: flex; flex-direction: column; min-width: 0; }
+  .console { flex: 1; padding: 16px 18px; font-family: var(--mono); font-size: 0.86rem; line-height: 1.6; min-height: 11.4em; white-space: pre-wrap; word-break: break-word; }
+  .console .prompt { color: var(--muted); }
+  .console .out { color: var(--text); }
+  .console .note { color: var(--muted); }
+  .cursor { display: inline-block; width: 0.55em; height: 1.05em; vertical-align: -0.15em; background: var(--ember); }
+  .counters { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--steel-deep); }
+  .counters div { padding: 12px 18px; }
+  .counters div + div { border-left: 1px solid var(--steel-deep); }
+  .counters span { display: block; color: var(--muted); font-size: 0.78rem; }
+  .counters output { font: 600 1.5rem/1.2 var(--sans); font-variant-numeric: tabular-nums; color: var(--text); }
+  .counters output.hot { color: var(--ember); }
+  .machine-foot { padding: 11px 18px; border-top: 1px solid var(--steel-deep); color: var(--muted); font-size: 0.82rem; min-height: 2.6em; }
+
+  /* Sections */
+  section { padding: 88px 0; border-top: 1px solid #12161c; }
+  h2 { font-size: clamp(1.7rem, 3vw, 2.3rem); line-height: 1.15; letter-spacing: -0.015em; font-weight: 700; margin: 0 0 18px; }
+  h3 { font-size: 1.1rem; margin: 0 0 6px; font-weight: 600; }
+  .intro { max-width: var(--measure); color: #c9ced6; margin: 0 0 40px; }
+  .split { display: grid; grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr); gap: 64px; align-items: center; }
+
+  /* The cell */
+  .cell svg { width: 100%; max-width: 440px; height: auto; display: block; margin-inline: auto; }
+  .layers { margin: 0; padding: 0; list-style: none; }
+  .layers li { padding: 18px 0 18px 22px; border-left: 2px solid var(--steel-deep); }
+  .layers li + li { margin-top: 4px; }
+  .layers li.middle { border-left-color: var(--steel); }
+  .layers li.core { border-left-color: var(--ember); }
+  .layers p { margin: 0; color: #c9ced6; max-width: var(--measure); }
+
+  /* The path of one access: a real sequence */
+  .steps { counter-reset: step; list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 40px; }
+  .steps li { counter-increment: step; padding: 18px 0 22px; border-top: 1px solid var(--steel-deep); }
+  .steps li::before { content: counter(step); display: block; font: 700 1.35rem/1 var(--sans); color: var(--ember); margin-bottom: 10px; font-variant-numeric: tabular-nums; }
+  .steps p { margin: 0; color: #c9ced6; }
+
+  /* Measurements */
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; vertical-align: top; padding: 16px 20px 16px 0; border-bottom: 1px solid var(--steel-deep); }
+  th { color: var(--muted); font-weight: 500; font-size: 0.9rem; }
+  td:first-child { font-weight: 600; white-space: nowrap; }
+  td.result { color: var(--glow); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td:last-child { color: #c9ced6; padding-right: 0; }
+
+  /* The real error report */
+  pre.report { margin: 0; padding: 22px 24px; background: #07090c; border: 1px solid var(--steel-deep); border-radius: 10px; overflow-x: auto; line-height: 1.7; color: #c9ced6; }
+  .report .err { color: #ff6b5a; font-weight: 700; }
+  .report .title { color: var(--text); font-weight: 700; }
+  .report .rule { color: #5fb3c6; }
+
+  /* Roadmap timeline: a real sequence */
+  .timeline { list-style: none; margin: 0; padding: 0; position: relative; }
+  .timeline::before { content: ""; position: absolute; left: 7px; top: 8px; bottom: 8px; width: 2px; background: var(--steel-deep); }
+  .timeline li { position: relative; padding: 0 0 22px 40px; max-width: 74ch; }
+  .timeline li::before { content: ""; position: absolute; left: 0; top: 6px; width: 16px; height: 16px; border-radius: 50%; background: #000; border: 2px solid var(--steel); }
+  .timeline li.done::before { background: var(--steel); }
+  .timeline li.now::before { background: var(--ember); border-color: var(--glow); box-shadow: 0 0 16px 2px rgba(255, 141, 1, 0.55); }
+  .timeline .v { font-weight: 700; color: var(--text); }
+  .timeline li.done .v { color: var(--muted); }
+  .timeline p { margin: 2px 0 0; color: #c9ced6; }
+  .timeline li.done p { color: var(--muted); }
+  .phase { color: var(--muted); margin: 26px 0 14px 40px; font-weight: 600; }
+
+  /* Try it */
+  pre.try { margin: 0; padding: 22px 24px; background: #07090c; border: 1px solid var(--steel-deep); border-radius: 10px; overflow-x: auto; line-height: 1.8; }
+  pre.try .c { color: var(--muted); }
+
+  footer { padding: 48px 0 64px; border-top: 1px solid #12161c; color: var(--muted); font-size: 0.92rem; }
+  footer .wrap { display: flex; justify-content: space-between; gap: 24px; flex-wrap: wrap; align-items: center; }
+  footer img { width: 28px; height: 28px; vertical-align: middle; margin-right: 10px; }
+
+  @media (max-width: 920px) {
+    .hero, .split { grid-template-columns: 1fr; gap: 40px; }
+    .hero { padding-top: 28px; }
+    .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    section { padding: 64px 0; }
+  }
+  @media (max-width: 560px) {
+    html { font-size: 16px; }
+    .machine-body { grid-template-columns: 1fr; }
+    .listing { border-right: 0; border-bottom: 1px solid var(--steel-deep); }
+    .bar nav { gap: 18px; }
+    .bar nav a.wide { display: none; }
+    .steps { grid-template-columns: 1fr; }
+    td:last-child { display: none; }
+    th:last-child { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header class="wrap bar">
+  <a class="brand" href="./"><img src="assets/embercell-mark-64.png" alt="">embercell</a>
+  <nav aria-label="Site">
+    <a class="wide" href="#how">How it works</a>
+    <a class="wide" href="#roadmap">Roadmap</a>
+    <a href="api/">API docs</a>
+    <a href="https://github.com/EthicSyber/embercell">GitHub</a>
+  </nav>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <div>
+      <h1>A hypervisor, built from the ground up.</h1>
+      <p class="lede">embercell is an in-house Type-2 hypervisor in Rust. It runs ARM64 guests on Apple Silicon through Hypervisor.framework, with every device written from scratch and fuzzed at every step.</p>
+      <p class="status"><strong>Version 0.1:</strong> its first real guest runs on an M4 Pro. Booting Linux comes in 0.3.</p>
+      <div class="actions">
+        <a class="button primary" href="https://github.com/EthicSyber/embercell">View on GitHub</a>
+        <a class="button" href="api/">Read the API docs</a>
+      </div>
+    </div>
+
+    <figure class="machine" aria-labelledby="machine-caption" style="margin:0">
+      <div class="machine-head">
+        <span>The hello guest, on an M4 Pro</span>
+        <button class="replay" type="button" id="replay">Run it again</button>
+      </div>
+      <div class="machine-body">
+        <ol class="listing" id="listing" aria-label="The hello guest's eight instructions">
+          <li><span class="addr">0x00</span><span>movz x1, #0x0900, lsl #16</span></li>
+          <li><span class="addr">0x04</span><span>adr  x2, msg</span></li>
+          <li><span class="addr">0x08</span><span>ldrb w3, [x2], #1</span></li>
+          <li><span class="addr">0x0c</span><span>cbz  w3, 0x18</span></li>
+          <li><span class="addr">0x10</span><span>strb w3, [x1]</span></li>
+          <li><span class="addr">0x14</span><span>b    0x08</span></li>
+          <li><span class="addr">0x18</span><span>hvc  #0</span></li>
+          <li><span class="addr">0x1c</span><span>b    0x18</span></li>
+        </ol>
+        <div class="side">
+          <div class="console" id="console" aria-hidden="true"></div>
+          <div class="counters">
+            <div><span>Exits to embercell</span><output id="exits">0</output></div>
+            <div><span>Bytes to the serial port</span><output id="writes">0</output></div>
+          </div>
+        </div>
+      </div>
+      <figcaption class="machine-foot" id="machine-caption">The hello guest, replayed from a real run: each store to the serial port leaves the guest, and embercell finishes it.</figcaption>
+    </figure>
+  </div>
+
+  <section id="how">
+    <div class="wrap split">
+      <div class="cell">
+        <svg viewBox="0 0 440 440" role="img" aria-labelledby="cell-title">
+          <title id="cell-title">Three nested hexagons: the host's hypervisor outside, embercell in the middle, the guest glowing at the centre.</title>
+          <defs>
+            <radialGradient id="ember" cx="50%" cy="42%" r="60%">
+              <stop offset="0" stop-color="#ffd27a"/>
+              <stop offset="0.55" stop-color="#ff8d01"/>
+              <stop offset="1" stop-color="#e2560a"/>
+            </radialGradient>
+            <radialGradient id="halo" r="50%">
+              <stop offset="0" stop-color="#ff8d01" stop-opacity="0.45"/>
+              <stop offset="1" stop-color="#ff8d01" stop-opacity="0"/>
+            </radialGradient>
+          </defs>
+          <polygon points="220,24 389.7,122 389.7,318 220,416 50.3,318 50.3,122" fill="none" stroke="#2e3745" stroke-width="22" stroke-linejoin="round"/>
+          <polygon points="220,92 330.9,156 330.9,284 220,348 109.1,284 109.1,156" fill="none" stroke="#3f4c5d" stroke-width="18" stroke-linejoin="round"/>
+          <circle cx="220" cy="220" r="92" fill="url(#halo)"/>
+          <polygon points="220,170 263.3,195 263.3,245 220,270 176.7,245 176.7,195" fill="url(#ember)"/>
+          <path d="M176.7,195 L220,220 L263.3,195 M220,220 L220,270" fill="none" stroke="#ffc266" stroke-opacity="0.5" stroke-width="1.5"/>
+        </svg>
+      </div>
+      <div>
+        <h2>Built like a cell</h2>
+        <p class="intro">A guest is treated as hostile. Each layer only trusts the one outside it, and the only way in is through doors embercell checks.</p>
+        <ol class="layers">
+          <li>
+            <h3>The host's hypervisor</h3>
+            <p>Apple's Hypervisor.framework runs the guest's CPU and hands every exit to embercell. Its nine calls are declared in one file, straight from Apple's headers, behind types that make the framework's rules impossible to break.</p>
+          </li>
+          <li class="middle">
+            <h3>embercell</h3>
+            <p>The vCPU loop, the device bus and every device: the PL011 serial port, virtqueues, the virtio-mmio transport, an entropy source, device trees and the kernel loader. Guest memory has one checked path, copied a byte at a time, and <code>unsafe</code> code lives in just two files.</p>
+          </li>
+          <li class="core">
+            <h3>The guest</h3>
+            <p>Runs its own code at full speed until it touches a device, then waits while embercell decides what that touch means. Nothing it writes can reach past its own memory.</p>
+          </li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>What happens when the guest writes a byte</h2>
+      <p class="intro">The hello guest's <code>strb w3, [x1]</code> stores one character to the serial port. The serial port isn't real memory, so the store can't complete on its own.</p>
+      <ol class="steps">
+        <li><h3>The store faults</h3><p>The address has no memory behind it, so the CPU stops the guest with a data abort.</p></li>
+        <li><h3>The hypervisor exits</h3><p>Hypervisor.framework returns from <code>hv_vcpu_run</code> with the exception syndrome and the faulting address.</p></li>
+        <li><h3>embercell decodes it</h3><p>The syndrome says: a 1-byte store from register w3. Anything that isn't a plain device access is refused, not guessed at.</p></li>
+        <li><h3>The bus routes it</h3><p>Address <code>0x09000000</code> belongs to the PL011, at offset 0: its data register.</p></li>
+        <li><h3>The device acts</h3><p>The emulated PL011 takes the byte, sends it to your terminal and updates its flags and interrupts like the real part.</p></li>
+        <li><h3>The guest moves on</h3><p>embercell steps the program counter past the store and runs the guest again, as if the hardware had done it.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>Measured, not claimed</h2>
+      <p class="intro">Every version has to pass the same bar on a Mac before it counts as done. These are the latest results.</p>
+      <table>
+        <thead><tr><th scope="col">Check</th><th scope="col">Result</th><th scope="col">What it means</th></tr></thead>
+        <tbody>
+          <tr><td>Fuzzing</td><td class="result">48.6 million runs</td><td>Random and mutated input through all eight parsers of guest-controlled data, with no crash.</td></tr>
+          <tr><td>Fuzz corpus</td><td class="result">2,658 inputs</td><td>Everything the fuzzer has found so far, committed and replayed on every test run.</td></tr>
+          <tr><td>Coverage</td><td class="result">94.6% of lines</td><td>Lines of the core reached by tests. Most of the rest are checks a 64-bit host cannot reach.</td></tr>
+          <tr><td>Mutation testing</td><td class="result">1,063 mutants</td><td>The code broken a thousand small ways; the tests notice all but nine, and each of those nine is explained.</td></tr>
+          <tr><td>Miri</td><td class="result">136 tests</td><td>The core's tests run in Rust's interpreter for undefined behaviour, with strict pointer rules. Clean.</td></tr>
+          <tr><td>Real guest</td><td class="result">23 exits</td><td>The hello guest on an M4 Pro: 22 bytes to the serial port, then a call to the hypervisor, exactly as predicted.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap split">
+      <div>
+        <h2>Errors that say what to do</h2>
+        <p class="intro">Every failure has a code, the values involved, what embercell was doing, why it matters and how to fix it. The same report comes out as JSON for tools.</p>
+        <p class="intro" style="margin-top:-24px"><a href="https://github.com/EthicSyber/embercell/blob/main/docs/ERRORS.md">See every error code</a></p>
+      </div>
+<pre class="report" aria-label="An embercell error report"><span class="err">error[E0301]:</span> <span class="title">kernel image is gzip-compressed</span>
+  <span class="rule">=</span> detail: the file starts with 1f 8b, the gzip signature
+  <span class="rule">--></span> while inspecting the kernel vmlinuz
+  <span class="rule">=</span> why: embercell boots uncompressed ARM64 Linux
+         Image files; distributions often ship them
+         gzipped as vmlinuz
+  <span class="rule">=</span> fix: decompress it first:
+         `gunzip -c vmlinuz > Image`, then use Image</pre>
+    </div>
+  </section>
+
+  <section id="roadmap">
+    <div class="wrap">
+      <h2>Roadmap</h2>
+      <p class="intro">About five pieces a version, each shipped with tests, docs and a demo. The groundwork needed no hypervisor at all; from 0.1 every version runs on real hardware.</p>
+      <ol class="timeline">
+        <li class="done"><span class="v">0.0.1 to 0.0.8, groundwork</span><p>Guest memory, the backend interface, the exception decoder, device trees, the serial port, the kernel loader, virtio, fuzzing, hardening and measurement, all without a hypervisor.</p></li>
+        <li class="now"><span class="v">0.1, foundation on the Mac</span><p>In-house Hypervisor.framework bindings, codesigning, and the first real guest.</p></li>
+      </ol>
+      <p class="phase">Next, to a full Debian</p>
+      <ol class="timeline">
+        <li><span class="v">0.2, CPU exceptions</span><p>Power control, system registers and the virtual timer; a guest that powers itself off.</p></li>
+        <li><span class="v">0.3, boot Linux</span><p>A real-time clock and interrupts; Linux to a shell in your terminal.</p></li>
+        <li><span class="v">0.4, storage</span><p>Disks through virtio-blk; Debian booting from a disk image.</p></li>
+        <li><span class="v">0.5, networking</span><p>A small privileged network helper and virtio-net, so <code>apt install</code> works.</p></li>
+        <li><span class="v">0.6, many CPUs</span><p>Several vCPUs, config files, a command line for VMs and clean shutdown.</p></li>
+      </ol>
+      <p class="phase">Then a desktop app, and depth</p>
+      <ol class="timeline">
+        <li><span class="v">0.7 and 0.8, display and a VM manager</span><p>The guest's screen and a VM manager built on brightkiln, embercell's sibling graphics library.</p></li>
+        <li><span class="v">0.9 to 0.11, disks, networking and firmware</span><p>Snapshots, signed and encrypted images, an in-house network stack, its own interrupt controller and installer ISOs.</p></li>
+        <li><span class="v">0.12, Linux hosts</span><p>A KVM backend, so the same guests run on ARM64 Linux servers.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>Try it</h2>
+      <p class="intro">You need Rust and an Apple Silicon Mac for a real guest; everything else runs on any machine. Run cargo from the repository's root, where it signs binaries with the hypervisor entitlement for you.</p>
+<pre class="try"><span class="c"># the hello guest, on the Mac's own hypervisor</span>
+cargo run -p embercell -- hello
+<span class="c"># every check a version must pass</span>
+./scripts/test_all.sh
+<span class="c"># the API docs, in embercell's colours</span>
+cargo doc --workspace --no-deps --open</pre>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span><img src="assets/embercell-mark-64.png" alt="">embercell is built by EthicSyber together with Claude, Anthropic's AI model, and tested on EthicSyber's Mac before every push. Dual-licensed MIT or Apache-2.0.</span>
+    <span><a href="https://github.com/EthicSyber/embercell">GitHub</a>&nbsp;&nbsp; <a href="api/">API docs</a>&nbsp;&nbsp; <a href="https://github.com/EthicSyber/embercell/blob/main/ROADMAP.md">Full roadmap</a></span>
+  </div>
+</footer>
+
+<script>
+// A replay of the hello guest's real run: the instructions it executes, the
+// 22 stores that leave the guest and the hvc that ends it.
+(() => {
+  const MESSAGE = "Hello from embercell!\n";
+  const lines = [...document.querySelectorAll("#listing li")];
+  const consoleEl = document.getElementById("console");
+  const exitsEl = document.getElementById("exits");
+  const writesEl = document.getElementById("writes");
+  const button = document.getElementById("replay");
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const STEP = 34, EXIT = 80;
+  let timer = null;
+
+  const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+  function render(out, exits, writes, done) {
+    consoleEl.innerHTML =
+      '<span class="prompt">$ cargo run -p embercell -- hello</span>\n' +
+      '<span class="out">' + esc(out) + "</span>" +
+      (done
+        ? '<span class="note">[hvf] the hello guest finished with hvc #0 after 23 exits (22 device writes), pc 0x4000001c</span>'
+        : '<span class="cursor"></span>');
+    exitsEl.textContent = exits;
+    writesEl.textContent = writes;
+    exitsEl.classList.toggle("hot", done);
+  }
+  function mark(i, kind) {
+    lines.forEach((l, j) => { l.classList.toggle("pc", j === i && kind === "pc"); l.classList.toggle("exit", j === i && kind === "exit"); });
+  }
+
+  // The program, as the CPU runs it: [instruction index, kind, byte?]
+  function program() {
+    const steps = [[0, "pc"], [1, "pc"]];
+    for (const ch of MESSAGE) steps.push([2, "pc"], [3, "pc"], [4, "exit", ch], [5, "pc"]);
+    steps.push([2, "pc"], [3, "pc"], [6, "exit", null]);
+    return steps;
+  }
+
+  function finish() {
+    clearTimeout(timer);
+    mark(6, "exit");
+    render(MESSAGE, MESSAGE.length + 1, MESSAGE.length, true);
+    button.disabled = false;
+  }
+
+  function run() {
+    clearTimeout(timer);
+    if (reduced) return finish();
+    button.disabled = true;
+    const steps = program();
+    let i = 0, out = "", exits = 0, writes = 0;
+    render(out, 0, 0, false);
+    (function tick() {
+      if (i >= steps.length) return finish();
+      const [line, kind, ch] = steps[i++];
+      mark(line, kind);
+      if (kind === "exit") {
+        exits += 1;
+        if (ch !== null) { writes += 1; out += ch; }
+        render(out, exits, writes, false);
+        timer = setTimeout(tick, EXIT);
+      } else {
+        timer = setTimeout(tick, STEP);
+      }
+    })();
+  }
+
+  button.addEventListener("click", run);
+  render("", 0, 0, false);
+  // Start once the panel is on screen, so a reader sees it from the start.
+  const io = new IntersectionObserver((entries) => {
+    if (entries.some((e) => e.isIntersecting)) { io.disconnect(); setTimeout(run, 400); }
+  });
+  io.observe(document.querySelector(".machine"));
+})();
+</script>
+</body>
+</html>

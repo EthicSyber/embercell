@@ -12,5 +12,5 @@ shipped.
 line that runs next to a hostile guest is code we wrote, read and fuzzed.
 No supply-chain risk enters through a dependency.
 
-**Cost.** Everything is written by hand: bindings, device trees, virtio,
+**Cost.** Everything is written in-house: bindings, device trees, virtio,
 diagnostics, JSON output. That is the point.

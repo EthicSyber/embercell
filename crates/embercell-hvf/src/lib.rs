@@ -1,7 +1,7 @@
 //! embercell's backend for Apple's Hypervisor.framework (macOS on Apple
 //! Silicon).
 //!
-//! - `ffi` (private): hand-written bindings and safe wrappers; the
+//! - `ffi` (private): in-house bindings and safe wrappers; the
 //!   only `unsafe` in this crate.
 //! - `HvfBackend`, `HvfVm` and `HvfVcpu` (Apple Silicon only): the core's backend traits.
 //!   Device accesses arrive as raw exceptions ([`VcpuExit::Exception`]),
