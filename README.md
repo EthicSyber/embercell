@@ -1,6 +1,7 @@
 <p align="center">
   <img src="docs/assets/embercell-banner.jpg" alt="embercell" width="720">
 </p>
+<p align="center"><sub><a href="ROADMAP.md">Roadmap</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="docs/ARCHITECTURE.md">Architecture</a> · <a href="docs/CONVENTIONS.md">Conventions</a> · <a href="docs/TESTING.md">Testing</a> · <a href="docs/THREAT_MODEL.md">Threat model</a> · <a href="docs/ERRORS.md">Errors</a> · <a href="docs/decisions/README.md">Decisions</a></sub></p>
 
 # embercell
 
@@ -26,6 +27,7 @@ cargo run -p embercell -- hello      # a real guest on Hypervisor.framework (App
 cargo run -p embercell -- selftest   # a scripted guest prints through the device path
 cargo run -p embercell -- dump-dtb some.dtb   # read a device tree with our own reader
 cargo run -p embercell -- inspect-kernel Image   # read an ARM64 kernel's header
+cargo doc --workspace --no-deps --open   # the API docs, in embercell's colours
 ./scripts/test_all.sh                # the bar every change must pass
 ```
 

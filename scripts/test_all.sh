@@ -28,7 +28,10 @@ step "tests"
 cargo test --workspace
 
 step "docs"
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+./scripts/rustdoc-header.sh --check
+# RUSTDOCFLAGS replaces .cargo/config.toml's flags, so the theme is repeated.
+RUSTDOCFLAGS="-D warnings --html-in-header docs/rustdoc/header.html" \
+  cargo doc --workspace --no-deps
 
 step "command-line errors"
 cargo run --quiet -p embercell -- errors | diff -u docs/ERRORS.md - \

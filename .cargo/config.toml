@@ -3,3 +3,8 @@
 # needs. Other hosts are unaffected.
 [target.aarch64-apple-darwin]
 runner = "scripts/run-signed.sh"
+
+# The embercell theme and mark in every page of `cargo doc` (built by
+# scripts/rustdoc-header.sh). Run cargo from the repository's root.
+[build]
+rustdocflags = ["--html-in-header", "docs/rustdoc/header.html"]

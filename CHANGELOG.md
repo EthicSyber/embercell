@@ -1,4 +1,17 @@
+<p align="center"><a href="README.md"><img src="docs/assets/embercell-mark.png" alt="embercell" width="56"></a><br>
+<sub><a href="README.md">README</a> · <a href="ROADMAP.md">Roadmap</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="docs/ARCHITECTURE.md">Architecture</a> · <a href="docs/CONVENTIONS.md">Conventions</a> · <a href="docs/TESTING.md">Testing</a> · <a href="docs/THREAT_MODEL.md">Threat model</a> · <a href="docs/ERRORS.md">Errors</a> · <a href="docs/decisions/README.md">Decisions</a></sub></p>
+
 # Changelog
+
+## Unreleased
+
+- **One look across the docs**, from the logo. `cargo doc` pages get an
+  ember-on-steel theme (dark and Ayu in the brand's colours, light with
+  burnt-orange accents), the mark above each crate's name, the mark as the
+  favicon and an ember line along the top; all embedded, so the docs work
+  offline. Every Markdown page starts with the mark and a shared navigation
+  line, and `docs/ERRORS.md` is generated with it. `test_all.sh` checks the
+  rustdoc header is current. See "Look" in `docs/CONVENTIONS.md`.
 
 ## 0.1, foundation on the Mac (2026-12-20)
 

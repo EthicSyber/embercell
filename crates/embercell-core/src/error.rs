@@ -1075,9 +1075,18 @@ impl<T> ResultExt<T> for Result<T> {
     }
 }
 
+/// The mark and navigation line every page of `docs/` starts with.
+const DOCS_HEADER: &str = "<p align=\"center\"><a href=\"../README.md\"><img src=\"../docs/assets/embercell-mark.png\" alt=\"embercell\" width=\"56\"></a><br>\n\
+<sub><a href=\"../README.md\">README</a> · <a href=\"../ROADMAP.md\">Roadmap</a> · \
+<a href=\"../CHANGELOG.md\">Changelog</a> · <a href=\"../docs/ARCHITECTURE.md\">Architecture</a> · \
+<a href=\"../docs/CONVENTIONS.md\">Conventions</a> · <a href=\"../docs/TESTING.md\">Testing</a> · \
+<a href=\"../docs/THREAT_MODEL.md\">Threat model</a> · <a href=\"../docs/ERRORS.md\">Errors</a> · \
+<a href=\"../docs/decisions/README.md\">Decisions</a></sub></p>\n\n";
+
 /// The catalogue as Markdown: the text of `docs/ERRORS.md`.
 pub fn catalogue_markdown() -> String {
-    let mut out = String::from(
+    let mut out = String::from(DOCS_HEADER);
+    out.push_str(
         "# Error codes\n\n\
          Every embercell error has a stable code. This file is generated from the\n\
          catalogue in `crates/embercell-core/src/error.rs` by\n\

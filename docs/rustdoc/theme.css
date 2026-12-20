@@ -1,0 +1,113 @@
+/* embercell's theme for rustdoc: an ember glowing in a sealed steel cell.
+ * Ember #ff8d01 (the cube), steel #3f4c5d and #2e3745 (the frame), night
+ * #0f1217 (the background), as in docs/assets/embercell-logo.jpg.
+ * scripts/rustdoc-header.sh builds docs/rustdoc/header.html from this file
+ * and the mark; `cargo doc` (via .cargo/config.toml) puts it in every page. */
+
+/* Dark and Ayu: the brand itself. */
+:root[data-theme="dark"],
+:root[data-theme="ayu"] {
+  --main-background-color: #0f1217;
+  --main-color: #e3e6eb;
+  --sidebar-background-color: #151a21;
+  --sidebar-background-color-hover: #1e252f;
+  --sidebar-border-color: #2e3745;
+  --border-color: #2e3745;
+  --headings-border-bottom-color: #2e3745;
+  --code-block-background-color: #151a21;
+  --button-background-color: #151a21;
+  --table-alt-row-background-color: #131820;
+  --link-color: #ffa53a;
+  --sidebar-link-color: #ffb766;
+  --sidebar-current-link-background-color: #2e3745;
+  --mod-link-color: #ffb766;
+  --type-link-color: #ff9f3f;
+  --trait-link-color: #ffc266;
+  --assoc-item-link-color: #ffd08a;
+  --function-link-color: #ffb347;
+  --macro-link-color: #ff7a45;
+  --keyword-link-color: #ff9f3f;
+  --attribute-link-color: #c9a26b;
+  --search-input-focused-border-color: #ff8d01;
+  --search-result-link-focus-background-color: #2e3745;
+  --search-result-border-color: #2e3745;
+  --search-tab-button-selected-border-top-color: #ff8d01;
+  --settings-input-color: #ff8d01;
+  --settings-input-border-color: #3f4c5d;
+  --target-background-color: #33240f;
+  --target-border-color: #ff8d01;
+  --src-line-number-highlighted-background-color: #33240f;
+  --stab-background-color: #2a2116;
+  --stab-code-color: #ffd08a;
+  --toggles-color: #7c8796;
+  --right-side-color: #7c8796;
+  --copy-path-button-color: #7c8796;
+  --scrollbar-track-background-color: #0f1217;
+  --scrollbar-thumb-background-color: #2e3745;
+  --scrollbar-color: #2e3745 #0f1217;
+  --code-highlight-kw-color: #ff9f3f;
+  --code-highlight-self-color: #ff9f3f;
+  --code-highlight-macro-color: #ff7a45;
+  --code-highlight-question-mark-color: #ff7a45;
+  --code-highlight-number-color: #ffc266;
+  --code-highlight-literal-color: #ffc266;
+  --code-highlight-string-color: #a8d08d;
+  --code-highlight-lifetime-color: #c9a26b;
+  --code-highlight-attribute-color: #c9a26b;
+  --code-highlight-prelude-color: #9fb3c8;
+  --code-highlight-prelude-val-color: #9fb3c8;
+  --code-highlight-comment-color: #7c8796;
+  --code-highlight-doc-comment-color: #93a1b3;
+}
+
+/* Light: the same accents, deepened to read on white. */
+:root,
+:root[data-theme="light"] {
+  --link-color: #b9470b;
+  --sidebar-link-color: #2e3745;
+  --sidebar-current-link-background-color: #fde7cf;
+  --mod-link-color: #2e3745;
+  --type-link-color: #a2420b;
+  --trait-link-color: #7a4a00;
+  --assoc-item-link-color: #8f3a06;
+  --function-link-color: #8f3a06;
+  --macro-link-color: #b02e0c;
+  --keyword-link-color: #a2420b;
+  --search-input-focused-border-color: #e26a0a;
+  --search-tab-button-selected-border-top-color: #ff8d01;
+  --settings-input-color: #e26a0a;
+  --target-background-color: #fff1dc;
+  --target-border-color: #ff8d01;
+  --src-line-number-highlighted-background-color: #fff1dc;
+}
+
+/* The ember's glow along the top of every page. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: linear-gradient(90deg, #ff6a00, #ff8d01 45%, #ffc266);
+  z-index: 200;
+  pointer-events: none;
+}
+
+/* The mark above the crate's name in the sidebar. */
+.sidebar-crate h2 a::before {
+  content: "";
+  display: block;
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 10px;
+  background: var(--embercell-mark) center / contain no-repeat;
+}
+.sidebar-crate h2 {
+  text-align: center;
+}
+
+/* Headings get a touch of ember. */
+.main-heading h1 .in-band,
+.main-heading h1 {
+  text-decoration: underline 2px #ff8d01;
+  text-underline-offset: 6px;
+}
