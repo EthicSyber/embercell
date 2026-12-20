@@ -36,6 +36,7 @@ pub mod devices;
 pub mod error;
 pub mod fdt;
 pub mod fuzz_targets;
+pub mod guests;
 pub mod irq;
 #[allow(unsafe_code)]
 pub mod memory;

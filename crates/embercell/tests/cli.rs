@@ -43,6 +43,19 @@ fn unknown_commands_are_usage_errors() {
     assert_eq!(out.status.code(), Some(2));
 }
 
+/// Off Apple Silicon there is no hypervisor backend yet: a clear refusal.
+/// (On a Mac, `test_all.sh` runs `cargo run -p embercell -- hello`, which
+/// signs the binary first; the bare binary here would be refused HV_DENIED.)
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+#[test]
+fn hello_needs_apple_silicon_here() {
+    let out = embercell(&["hello"]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = stderr(&out);
+    assert!(err.starts_with("error[E0602]: not supported"), "{err}");
+    assert!(err.contains("needs macOS on Apple Silicon"), "{err}");
+}
+
 #[test]
 fn missing_files_say_which_and_how_to_fix() {
     let out = embercell(&["dump-dtb", "/no/such/file.dtb"]);

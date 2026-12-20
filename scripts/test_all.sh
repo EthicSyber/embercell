@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # The bar for every piece of embercell: this script passes.
 #
-# On macOS it will also boot real guests once version 0.1 lands; everywhere
-# else it runs the pure-logic tests, which need no hypervisor.
+# On an Apple Silicon Mac it also runs real guests on Hypervisor.framework
+# (set EMBERCELL_NO_HYPERVISOR=1 where there is none, such as CI). Everywhere
+# else it type-checks the Hypervisor.framework backend and runs the
+# pure-logic tests, which need no hypervisor.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -36,10 +38,28 @@ echo "docs/ERRORS.md matches the catalogue"
 step "selftest"
 cargo run --quiet -p embercell -- selftest
 
-# Only the core may use unsafe, and only in memory.rs (plus, from 0.1, each
-# backend's ffi module).
+# The real thing: eight ARM64 instructions on the Mac's hypervisor. Elsewhere,
+# the backend is type-checked and linted with the framework left unlinked.
+hvf_host=false
+[ "$(uname -s)-$(uname -m)" = "Darwin-arm64" ] && hvf_host=true
+if $hvf_host; then
+  step "hello guest (Hypervisor.framework)"
+  if [ -n "${EMBERCELL_NO_HYPERVISOR:-}" ]; then
+    echo "skipped: EMBERCELL_NO_HYPERVISOR is set"
+  else
+    cargo run --quiet -p embercell -- hello
+  fi
+else
+  step "Hypervisor.framework backend (type-check only on this host)"
+  RUSTFLAGS="--cfg embercell_check_hvf" CARGO_TARGET_DIR=target/hvf-check \
+    cargo clippy --quiet -p embercell-hvf -p embercell --all-targets -- -D warnings
+  echo "ok"
+fi
+
+# Unsafe code lives in exactly two kinds of place: the core's memory.rs and
+# each backend's ffi module.
 step "unsafe audit"
-unexpected=$(grep -rlE --include='*.rs' 'unsafe (\{|fn|impl)' crates \
+unexpected=$(grep -rlE --include='*.rs' 'unsafe (\{|fn|impl|extern)' crates \
   | grep -v -e 'crates/embercell-core/src/memory.rs' -e '/ffi' || true)
 if [ -n "$unexpected" ]; then
   echo "unsafe code outside the allowed places:"; echo "$unexpected"; exit 1

@@ -783,7 +783,10 @@ impl ErrorKind {
                 format!("image_size is {image_size:#x} but the file is {file_len:#x} bytes")
             }
             InvalidQueue(fault) => fault.to_string(),
-            Backend { op, code } => format!("{op} returned {code:#x}"),
+            Backend { op, code } => match hypervisor_code_name(*code) {
+                Some(name) => format!("{op} returned {code:#x} ({name})"),
+                None => format!("{op} returned {code:#x}"),
+            },
             Unsupported(what) => (*what).to_owned(),
             File { path, reason } => format!("{path}: {reason}"),
             Usage(what) => what.clone(),
@@ -797,6 +800,21 @@ impl ErrorKind {
             InvalidRegister | EntropyUnavailable => return None,
         })
     }
+}
+
+/// What a Hypervisor.framework return code means (`hv_error.h`).
+fn hypervisor_code_name(code: i64) -> Option<&'static str> {
+    Some(match code {
+        0xfae9_4001 => "HV_ERROR: the call failed",
+        0xfae9_4002 => "HV_BUSY: the resource is in use",
+        0xfae9_4003 => "HV_BAD_ARGUMENT",
+        0xfae9_4004 => "HV_ILLEGAL_GUEST_STATE",
+        0xfae9_4005 => "HV_NO_RESOURCES: the host is out of a resource",
+        0xfae9_4006 => "HV_NO_DEVICE",
+        0xfae9_4007 => "HV_DENIED: the binary lacks the hypervisor entitlement",
+        0xfae9_400f => "HV_UNSUPPORTED: no hypervisor on this host, such as inside a VM",
+        _ => return None,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1308,7 +1326,21 @@ mod tests {
                 op: "hv_vm_create",
                 code: 0xfae94001
             }),
-            "hv_vm_create returned 0xfae94001"
+            "hv_vm_create returned 0xfae94001 (HV_ERROR: the call failed)"
+        );
+        assert_eq!(
+            d(Backend {
+                op: "hv_vm_create",
+                code: 0xfae9_4007
+            }),
+            "hv_vm_create returned 0xfae94007 (HV_DENIED: the binary lacks the hypervisor entitlement)"
+        );
+        assert_eq!(
+            d(Backend {
+                op: "KVM_RUN",
+                code: 4
+            }),
+            "KVM_RUN returned 0x4"
         );
         assert_eq!(ErrorKind::EntropyUnavailable.detail(), None);
     }
@@ -1338,6 +1370,169 @@ mod tests {
     fn debug_shows_the_whole_report() {
         let err = Error::new(ErrorKind::KernelZboot).with_context("loading x");
         assert_eq!(format!("{err:?}"), err.report(false));
+    }
+
+    #[test]
+    fn every_queue_fault_says_what_and_where() {
+        use QueueFault::*;
+        use QueueTable::*;
+        let cases = [
+            (
+                BadSize { size: 3, max: 64 },
+                "queue size 3 must be a power of two from 1 to 64",
+            ),
+            (
+                MisalignedTable {
+                    table: Descriptors,
+                    addr: 0x4000_0004,
+                },
+                "descriptor table at 0x40000004 is misaligned",
+            ),
+            (
+                TableOutsideRam {
+                    table: Available,
+                    addr: 0x10,
+                },
+                "available ring at 0x10 is outside guest RAM",
+            ),
+            (
+                TableOutsideRam {
+                    table: Used,
+                    addr: 0x20,
+                },
+                "used ring at 0x20 is outside guest RAM",
+            ),
+            (
+                AvailIndexAhead {
+                    avail_idx: 20,
+                    next: 2,
+                    size: 8,
+                },
+                "available index 20 is more than 8 entries ahead of 2",
+            ),
+            (
+                DescriptorOutOfRange { index: 9, size: 8 },
+                "descriptor index 9 is not below the queue size 8",
+            ),
+            (
+                IndirectNotOffered { index: 4 },
+                "descriptor 4 uses indirect descriptors, which were not offered",
+            ),
+            (
+                ChainTooLong { head: 1 },
+                "chain from descriptor 1 is longer than 4 GiB",
+            ),
+            (
+                BufferOutsideRam {
+                    index: 2,
+                    addr: 0xdead_0000,
+                    len: 16,
+                },
+                "descriptor 2 points to 0xdead0000, length 16, outside guest RAM",
+            ),
+            (
+                ReadableAfterWritable { index: 5 },
+                "descriptor 5 is device-readable but follows a device-writable one",
+            ),
+            (
+                ChainLoops { head: 0, size: 8 },
+                "chain from descriptor 0 is longer than the 8-entry ring, so it loops",
+            ),
+            (
+                RequestTooShort { needed: 16, got: 4 },
+                "request has 4 bytes but its header needs 16",
+            ),
+            (
+                NoRoomForReply { needed: 8, room: 1 },
+                "reply needs 8 bytes but the buffers hold 1",
+            ),
+        ];
+        for (fault, text) in cases {
+            assert_eq!(fault.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn every_device_tree_problem_has_its_own_reason() {
+        use DtProblem::*;
+        let all = [
+            BadNodeName,
+            BadPropertyName,
+            RootNotEmpty,
+            SecondRoot,
+            DuplicateChild,
+            NestedTooDeeply,
+            ClosedOutOfOrder,
+            PropertyOutsideNode,
+            PropertyAfterChild,
+            DuplicateProperty,
+            BlobTooLarge,
+            StringsTooLarge,
+            PropertyTooLarge,
+            RootNeverClosed,
+            NulInString,
+            EmptyReservation,
+            ReservationWraps,
+            OffsetOverflow,
+            Truncated,
+            StringOutOfBounds,
+            UnterminatedString,
+            NotUtf8,
+            SectionOverflow,
+            SectionOutside,
+            ShorterThanHeader,
+            BadMagic,
+            BadTotalSize,
+            UnsupportedVersion,
+            MisalignedSection,
+            NoEnd,
+            EndNodeWithoutNode,
+            EndBeforeRootClosed,
+            UnknownToken,
+            ValueOutOfBounds,
+        ];
+        let mut reasons: Vec<&str> = all.iter().map(|p| p.reason()).collect();
+        assert!(reasons.iter().all(|r| !r.is_empty()));
+        reasons.sort_unstable();
+        reasons.dedup();
+        assert_eq!(reasons.len(), all.len(), "two problems share a reason");
+        assert_eq!(
+            DtFault::new(Truncated)
+                .at(0x30)
+                .value(4)
+                .named("reg")
+                .to_string(),
+            "truncated (\"reg\"), value 0x4 at byte 0x30"
+        );
+    }
+
+    #[test]
+    fn hypervisor_codes_are_named() {
+        let names = [
+            (0xfae9_4001, "HV_ERROR"),
+            (0xfae9_4002, "HV_BUSY"),
+            (0xfae9_4003, "HV_BAD_ARGUMENT"),
+            (0xfae9_4004, "HV_ILLEGAL_GUEST_STATE"),
+            (0xfae9_4005, "HV_NO_RESOURCES"),
+            (0xfae9_4006, "HV_NO_DEVICE"),
+            (0xfae9_4007, "HV_DENIED"),
+            (0xfae9_400f, "HV_UNSUPPORTED"),
+        ];
+        for (code, name) in names {
+            let shown = hypervisor_code_name(code).unwrap_or_default();
+            assert!(shown.starts_with(name), "{code:#x}: {shown}");
+        }
+        for unknown in [0, 0xfae9_4000, 0xfae9_4008, 0xfae9_4010] {
+            assert_eq!(hypervisor_code_name(unknown), None, "{unknown:#x}");
+        }
+    }
+
+    #[test]
+    fn exit_codes_follow_the_audience() {
+        assert_eq!(Audience::User.exit_code(), 1);
+        assert_eq!(Audience::Guest.exit_code(), 3);
+        assert_eq!(Audience::Bug.exit_code(), 70);
+        assert_eq!(json_string("a\rb\u{0}"), "\"a\\rb\\u0000\"");
     }
 
     #[test]

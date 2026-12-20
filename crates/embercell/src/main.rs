@@ -8,6 +8,9 @@
 //!
 //! - `help`: list the commands.
 //! - `version`: print the version.
+//! - `hello`: run the hello guest, eight real ARM64 instructions, on
+//!   Hypervisor.framework (macOS on Apple Silicon). The binary must carry the
+//!   hypervisor entitlement: `cargo run` signs it; otherwise `scripts/sign.sh`.
 //! - `selftest`: run a scripted "hello guest" through the mock backend, the
 //!   bus and the PL011 serial port, on its own vCPU thread. Each character
 //!   arrives the way Hypervisor.framework reports it: a raw data abort for
@@ -51,6 +54,7 @@ usage: embercell [--error-format=human|json] <command> [arguments]
 commands:
   help                     show this list
   version                  print the version
+  hello                    run the hello guest on Hypervisor.framework (Apple Silicon)
   selftest                 run a scripted guest through the whole device path
   dump-dtb <file>          print a device-tree blob as source
   inspect-kernel <Image>   show an ARM64 kernel's header and where it would load
@@ -237,6 +241,27 @@ fn inspect_kernel(path: &str) -> Result<()> {
     Ok(())
 }
 
+/// Run the hello guest on the real hypervisor.
+#[cfg(any(all(target_os = "macos", target_arch = "aarch64"), embercell_check_hvf))]
+fn hello() -> Result<()> {
+    use embercell_core::guests::hello;
+    let outcome = hello::run(&embercell_hvf::HvfBackend, std::io::stdout())?;
+    eprintln!(
+        "[hvf] the hello guest finished with hvc #0 after {} exits ({} device writes), pc {:#x}",
+        outcome.stats.exits, outcome.stats.mmio_writes, outcome.pc
+    );
+    Ok(())
+}
+
+/// The hello guest needs Hypervisor.framework.
+#[cfg(not(any(all(target_os = "macos", target_arch = "aarch64"), embercell_check_hvf)))]
+fn hello() -> Result<()> {
+    Err(ErrorKind::Unsupported(
+        "running a real guest on this host: version 0.1 needs macOS on Apple Silicon (KVM comes in 0.12)",
+    )
+    .into())
+}
+
 fn fuzz_seeds(dir: &str) -> Result<()> {
     use embercell_core::fuzz_targets::seeds;
     let mut counts = std::collections::BTreeMap::new();
@@ -261,6 +286,7 @@ fn run(args: &[&str]) -> Result<()> {
             println!("embercell {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
+        ["hello"] => hello(),
         ["selftest"] => selftest().context("running the selftest"),
         ["dump-dtb", path] => {
             dump_dtb(path).with_context(|| format!("reading the device tree {path}"))
@@ -288,7 +314,7 @@ fn run(args: &[&str]) -> Result<()> {
         )]
         ["debug-panic"] => panic!("debug-panic was asked for"),
         [command, ..] => Err(ErrorKind::Usage(format!(
-            "unknown command or arguments: \"{}\"; known commands: help, version, selftest, \
+            "unknown command or arguments: \"{}\"; known commands: help, version, hello, selftest, \
              dump-dtb, inspect-kernel, errors, fuzz-targets, fuzz-seeds",
             if args.len() == 1 {
                 (*command).to_owned()

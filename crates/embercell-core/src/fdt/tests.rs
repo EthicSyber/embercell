@@ -246,6 +246,46 @@ fn reservations_at_address_zero_are_kept() {
 }
 
 #[test]
+fn a_second_root_is_refused() {
+    let mut w = FdtWriter::default();
+    let root = w.begin_node("").unwrap();
+    w.end_node(root).unwrap();
+    assert_eq!(err(w.begin_node("")), "a second root node");
+    assert_eq!(err(w.begin_node("x")), "a second root node");
+    assert!(w.finish().is_ok(), "the first root still makes a blob");
+}
+
+#[test]
+fn two_children_with_one_name_are_refused() {
+    // The writer refuses to make such a blob.
+    let mut w = FdtWriter::new();
+    let _root = w.begin_node("").unwrap();
+    let a = w.begin_node("cpu@0").unwrap();
+    w.end_node(a).unwrap();
+    assert_eq!(
+        err(w.begin_node("cpu@0")),
+        "two child nodes with the same name"
+    );
+
+    // The reader refuses one made by hand: children "cpu@0" and "cpu@1",
+    // then the second renamed to the first. Names and padding stay the
+    // same length, so nothing else in the blob moves.
+    let mut root = Node::new("");
+    root.children = vec![Node::new("cpu@0"), Node::new("cpu@1")];
+    let tree = DeviceTree {
+        root,
+        ..DeviceTree::default()
+    };
+    let mut blob = tree.to_blob().unwrap();
+    let at = blob.windows(6).position(|w| w == b"cpu@1\0").unwrap();
+    blob[at + 4] = b'0';
+    assert_eq!(
+        err(DeviceTree::parse(&blob)),
+        "two child nodes with the same name"
+    );
+}
+
+#[test]
 fn reader_skips_nop_tokens() {
     // Splice a NOP after the root's BEGIN_NODE and name, then fix the
     // header's sizes and offsets.

@@ -35,11 +35,13 @@ ships with tests, docs and a demo, and counts as done when
   tests for what survived, CI on macOS with Miri and short fuzzing, and a
   committed, minimized fuzz corpus.
 
+- **0.1, foundation on the Mac**: hand-written Hypervisor.framework
+  bindings behind safe wrappers, the HVF backend, codesigning through a
+  cargo runner, and the first real guest: eight ARM64 instructions printing
+  through the PL011.
+
 ## Next, in order
 
-- **0.1, foundation on the Mac**: hand-written Hypervisor.framework bindings,
-  the HVF backend, codesigning with the hypervisor entitlement, a real hello
-  guest of about 20 ARM64 instructions.
 - **0.2, CPU exceptions**: PSCI (version, system off, reset), virtual timer
   exits, a guest that powers itself off.
 - **0.3, boot Linux**: PL031 clock, interrupts through the in-kernel GICv3,

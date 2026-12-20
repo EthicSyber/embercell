@@ -46,6 +46,8 @@ it in the same commit.
 | Exhausting the host through one request | Per-request work is capped (64 KiB per entropy request) | `virtio/rng.rs` |
 | Privilege | embercell never runs as root; privileged pieces (vmnet) are separate helpers | `docs/CONVENTIONS.md` |
 | Malformed files | Device trees and kernel images are parsed as hostile input, with limits on size and depth | `fdt/reader.rs`, `boot/image.rs` |
+| The guest reaching freed host memory | Guest RAM is mapped from embercell's own allocations, which the VM keeps alive until `hv_vm_destroy` has unmapped them; a vCPU keeps its VM alive | `embercell-hvf/src/ffi.rs` (decision 0008) |
+| Misusing the hypervisor API | All framework calls in one audited file behind safe types; vCPUs cannot change threads; one VM per process enforced with a clear error | `embercell-hvf/src/ffi.rs` (decision 0008) |
 
 ## Not defended against
 
@@ -60,6 +62,10 @@ it in the same commit.
   yet logged with rate limiting; that comes with the VMM loop in 0.1–0.6.
 - No per-VM limits yet on vCPU time, device work per notification, or open
   files beyond the entropy cap.
+- Guest RAM is mapped readable, writable and executable as a whole. That is
+  what a guest needs from its RAM; the host never executes it. The
+  entitlement embercell is signed with grants only the hypervisor, nothing
+  else (no JIT, no file access beyond the user's).
 - The interrupt controller, timers and every device after 0.0.6 are not
   written yet; each arrives with its own fuzz target and an entry here.
 

@@ -1,0 +1,5 @@
+# On Apple Silicon Macs, every binary cargo runs (`cargo run`, `cargo test`)
+# is first signed with the hypervisor entitlement, which Hypervisor.framework
+# needs. Other hosts are unaffected.
+[target.aarch64-apple-darwin]
+runner = "scripts/run-signed.sh"

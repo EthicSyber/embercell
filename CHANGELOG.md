@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.1, foundation on the Mac (2026-12-20)
+
+- **Hypervisor.framework backend** (`embercell-hvf`). Hand-written bindings
+  for the nine framework functions embercell calls, in one `ffi.rs`, behind
+  two safe types: the VM owns the guest memory it maps, and each vCPU keeps
+  its VM alive and cannot leave its thread. One VM per process, as the
+  framework requires, refused with a clear error otherwise. Decision 0008.
+- **The hello guest** (`embercell_core::guests::hello`): eight ARM64
+  instructions, assembled with `llvm-mc` and checked by disassembly, that
+  print "Hello from embercell!" through the PL011 and end with `HVC #0`.
+  `embercell hello` runs it for real; a Mac-only test runs it and checks
+  the output, the exit count and one-VM-per-process; the core's tests run
+  the same host code on the mock with the exits it makes.
+- **Codesigning.** `macos/embercell.entitlements`; `scripts/sign.sh` for a
+  built binary; `scripts/run-signed.sh` as cargo's runner on Apple Silicon,
+  so `cargo run` and `cargo test` sign automatically. Under Miri it hands
+  cargo-miri's stand-in binaries straight back to cargo-miri.
+- **Diagnostics** name Hypervisor.framework's return codes, such as
+  `HV_DENIED: the binary lacks the hypervisor entitlement`.
+- **Checks on every host.** Off the Mac, `test_all.sh` type-checks and lints
+  the backend with `--cfg embercell_check_hvf`; on an Apple Silicon Mac it
+  runs the hello guest. CI sets `EMBERCELL_NO_HYPERVISOR=1`, since hosted
+  Macs cannot run guests. The unsafe audit also catches `unsafe extern`.
+- **Coverage follow-ups from 0.0.8**: every virtqueue fault message, every
+  device-tree reason, the guest-fault exit code, JSON `\r` escaping, a
+  second root and duplicate child nodes in the writer and the reader.
+
 ## 0.0.8, measuring (2026-12-20)
 
 - **Mutation testing.** `scripts/mutants.sh` runs `cargo-mutants` over the

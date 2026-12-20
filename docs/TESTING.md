@@ -10,6 +10,8 @@ How embercell's tests are run, measured and kept honest.
 | Reference checks | `crates/embercell-core/tests/dtc.rs`, against the device-tree compiler | `test_all.sh` when `dtc` is installed |
 | Command line | `crates/embercell/tests/cli.rs`: exit codes, reports, JSON | `test_all.sh`, CI |
 | Selftest | `embercell selftest`: a scripted guest printing through the PL011 | `test_all.sh`, CI |
+| Real guest | `embercell hello` and `crates/embercell-hvf/tests/hello.rs`: the hello guest on Hypervisor.framework | `test_all.sh` on an Apple Silicon Mac; skipped with `EMBERCELL_NO_HYPERVISOR=1` (CI) |
+| Backend type-check | the Hypervisor.framework backend built with `--cfg embercell_check_hvf`, not linked | `test_all.sh` on other hosts |
 | Miri | the core's unit tests under the Rust interpreter, strict provenance | `test_all.sh` with nightly, CI |
 | Fuzzing | `embercell_core::fuzz_targets`, eight targets | briefly in the unit tests; `scripts/fuzz.sh` and CI on nightly |
 | Fuzz corpus | `fuzz/seeds/`, replayed by `tests/fuzz_corpus.rs` | every test run, stable Rust |

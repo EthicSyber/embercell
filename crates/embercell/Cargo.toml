@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 embercell-core = { path = "../embercell-core" }
+embercell-hvf = { path = "../embercell-hvf" }
 
 [lints]
 workspace = true

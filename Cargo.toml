@@ -4,7 +4,7 @@ members = ["crates/embercell-core", "crates/embercell-hvf", "crates/embercell"]
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.0.8"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
@@ -17,6 +17,9 @@ repository = "https://github.com/EthicSyber/embercell"
 [workspace.lints.rust]
 missing_docs = "warn"
 unsafe_op_in_unsafe_fn = "deny"
+# `--cfg embercell_check_hvf` type-checks the Hypervisor.framework backend on
+# hosts that cannot build it (scripts/test_all.sh does this off macOS).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(embercell_check_hvf)"] }
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"

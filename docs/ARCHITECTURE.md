@@ -22,7 +22,12 @@
 
 - **Backend** (`embercell_core::backend`): creates the VM, maps guest memory,
   runs vCPUs, reports why they stopped. One per host: `embercell-hvf` on
-  macOS, `embercell-kvm` on Linux (0.12), and the scripted mock for tests.
+  macOS (since 0.1; bindings in its `ffi.rs`, decision 0008),
+  `embercell-kvm` on Linux (0.12), and the scripted mock for tests.
+- **Built-in guests** (`embercell_core::guests`): the hello guest, eight
+  ARM64 instructions that print through the PL011 and end with `HVC #0`.
+  `embercell hello` runs it on Hypervisor.framework; the core's tests run
+  the same host-side code against the mock with the exits it would make.
 - **GuestMemory**: the guest's RAM, owned by embercell and mapped into the VM
   by the backend. Devices reach it only through checked copies.
 - **MmioBus**: routes each guest device access to the device whose address

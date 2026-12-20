@@ -9,23 +9,29 @@ through Apple's Hypervisor.framework, later on Linux through KVM, with every
 device written by hand and fuzzed every step of the way. The sibling of
 brightkiln, EthicSyber's graphics and media library.
 
-Status: **groundwork** (0.0.8). The OS-independent core, the backend
+Status: **foundation** (0.1). The first real guest runs on Hypervisor.framework
+on Apple Silicon: eight ARM64 instructions that print a line through
+embercell's own serial port. Under it, the OS-independent core, the backend
 interface, a scripted mock backend, the ARM64 exception decoder, the
 device-tree writer and reader, the PL011 serial port, the kernel image
 loader, virtqueues, the virtio-mmio transport and the virtio entropy device
 are in place, tested and fuzzed. Every error carries a code, the values
-involved, what was being done and how to fix it ([docs/ERRORS.md](docs/ERRORS.md)). No real guest
-runs yet; version 0.1 adds the Hypervisor.framework backend and the first
-real guest.
+involved, what was being done and how to fix it ([docs/ERRORS.md](docs/ERRORS.md)). Next, 0.2
+handles CPU exceptions and power-off, on the way to booting Linux in 0.3.
 
 ## Try it
 
 ```sh
+cargo run -p embercell -- hello      # a real guest on Hypervisor.framework (Apple Silicon)
 cargo run -p embercell -- selftest   # a scripted guest prints through the device path
 cargo run -p embercell -- dump-dtb some.dtb   # read a device tree with our own reader
 cargo run -p embercell -- inspect-kernel Image   # read an ARM64 kernel's header
 ./scripts/test_all.sh                # the bar every change must pass
 ```
+
+Run cargo from the repository's root: on a Mac it signs each binary it
+runs with the hypervisor entitlement (`scripts/run-signed.sh`). To run a
+built binary directly, sign it first with `scripts/sign.sh`.
 
 ## Fuzzing
 
