@@ -1,0 +1,13 @@
+[package]
+name = "embercell-hvf"
+description = "embercell's backend for Apple's Hypervisor.framework (macOS on Apple Silicon)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+embercell-core = { path = "../embercell-core" }
+
+[lints]
+workspace = true

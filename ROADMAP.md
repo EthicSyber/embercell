@@ -1,0 +1,60 @@
+# Roadmap
+
+embercell is an ember kept in a sealed cell: a hypervisor that runs guests it
+does not trust, built in-house from the CPU loop to the last device, on macOS
+first and Linux later. Each version is about five pieces agreed at its start,
+ships with tests, docs and a demo, and counts as done when
+`scripts/test_all.sh` passes on the Mac.
+
+## Done
+
+- **0.0.1, groundwork**: the workspace and conventions; guest memory with the
+  one checked accessor; the backend interface with thread-pinned vCPUs; the
+  scripted mock backend; the MMIO bus, a debug console and the first vCPU loop;
+  `embercell selftest` and `test_all.sh`.
+
+## Groundwork still to do (any host, no hypervisor needed)
+
+- **0.0.2**: the ARM64 exception-syndrome decoder (data aborts, system
+  registers, HVC/SMC), and the loop decoding raw exceptions into device
+  accesses.
+- **0.0.3**: the device-tree writer and reader, round-trip tested, with `dtc`
+  as a test-only reference.
+- **0.0.4**: the PL011 serial port and the ARM64 kernel `Image` header parser.
+- **0.0.5**: split virtqueues and the virtio-mmio transport against mock guest
+  memory.
+- **0.0.6**: the fuzz harness and targets for everything above.
+
+## Next, in order
+
+- **0.1, foundation on the Mac**: hand-written Hypervisor.framework bindings,
+  the HVF backend, codesigning with the hypervisor entitlement, a real hello
+  guest of about 20 ARM64 instructions.
+- **0.2, CPU exceptions**: PSCI (version, system off, reset), virtual timer
+  exits, a guest that powers itself off.
+- **0.3, boot Linux**: PL031 clock, interrupts through the in-kernel GICv3,
+  Linux to a shell in the Mac terminal.
+- **0.4, storage**: virtio-blk on raw images, virtio-rng, Debian from a disk.
+- **0.5, networking**: a privileged vmnet helper, virtio-net, `apt install`.
+- **0.6, many CPUs and everyday use**: SMP, config files through brightkiln's
+  data formats, a CLI, virtio-console, clean shutdown.
+- **0.7, display and input**: simple-framebuffer in brightkiln's viewport
+  widget, virtio-input, screenshots from outside the VM.
+- **0.8, VM manager**: a docked brightkiln app, serial console on brightkiln's
+  terminal widget, a performance panel on its charts.
+- **0.9, disks and snapshots**: an in-house sparse format, snapshots, signed
+  and encrypted images through brightkiln's crypto.
+- **0.10, in-house network stack**: user-mode Ethernet, IPv4, TCP, UDP, NAT,
+  DHCP, DNS forwarding and egress rules.
+- **0.11, own GIC, display and firmware**: in-house GICv3, virtio-gpu, a boot
+  loader for installer ISOs.
+- **0.12, KVM backend**: ARM64 Linux hosts behind the same interface; can move
+  earlier once an ARM64 Linux host with KVM is at hand.
+
+## Then
+
+- **CyberScan detonation VMs**: disposable VMs restored from a snapshot per
+  scan, screenshots and recordings taken from outside the guest.
+- **x86 series (optional)**: x86 guests for x86 Linux hosts and Intel Macs:
+  instruction decoding, the x86 boot protocol, ACPI, a 16550 UART and PCI.
+  Memory, the bus, the vCPU loop, virtio and the network stack carry over.

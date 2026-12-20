@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/embercell-core", "crates/embercell-hvf", "crates/embercell"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/EthicSyber/embercell"
+
+# No dependencies, by rule: the Rust standard library, the host's own system
+# frameworks (Hypervisor.framework, vmnet, later KVM) and brightkiln only.
+[workspace.dependencies]
+
+[workspace.lints.rust]
+missing_docs = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"

@@ -1,0 +1,36 @@
+# Runs the pure-logic half of scripts/test_all.sh on GitHub-hosted Linux
+# runners. Real guest boots need Hypervisor.framework, which hosted runners
+# cannot use, so the Mac run of test_all.sh stays the bar for each version.
+#
+# Never add a self-hosted runner to this workflow while the repository is
+# public: anyone's pull request could run code on that machine.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # x86-64, and ARM64 (the guest architecture).
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - name: test_all.sh
+        run: ./scripts/test_all.sh

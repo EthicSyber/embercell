@@ -1,0 +1,41 @@
+//! embercell's OS-independent core.
+//!
+//! Everything here builds and is tested on any host. Nothing in this crate
+//! talks to a hypervisor directly: that is a backend's job (see [`backend`]),
+//! and each host has its own backend crate (`embercell-hvf` on macOS, later
+//! `embercell-kvm` on Linux).
+//!
+//! # Layout
+//!
+//! - [`memory`]: guest RAM and the one checked path to it.
+//! - [`backend`]: the interface every hypervisor backend implements.
+//! - [`mock`]: a scripted backend for tests, with no hypervisor at all.
+//! - [`mmio`]: the bus that routes guest device accesses to devices.
+//! - [`devices`]: the emulated devices.
+//! - [`vcpu_loop`]: run a vCPU and handle its exits.
+//! - [`arch`]: architecture definitions (ARM64).
+//!
+//! # Safety rule
+//!
+//! `unsafe` code is denied crate-wide. The single exception is [`memory`],
+//! which owns guest RAM and is the only code that touches it through raw
+//! pointers. Every other module reaches guest memory through its checked,
+//! copying API.
+
+#![deny(unsafe_code)]
+
+pub mod arch;
+pub mod backend;
+pub mod devices;
+pub mod error;
+#[allow(unsafe_code)]
+pub mod memory;
+pub mod mmio;
+pub mod mock;
+pub mod vcpu_loop;
+
+#[cfg(test)]
+pub(crate) mod testutil;
+
+pub use error::{Error, Result};
+pub use memory::{GuestAddress, GuestMemory};

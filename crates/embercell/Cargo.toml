@@ -1,0 +1,13 @@
+[package]
+name = "embercell"
+description = "A hand-built, fuzzed hypervisor for running ARM64 Linux VMs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+embercell-core = { path = "../embercell-core" }
+
+[lints]
+workspace = true
