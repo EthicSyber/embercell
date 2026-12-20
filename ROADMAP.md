@@ -12,12 +12,13 @@ ships with tests, docs and a demo, and counts as done when
   one checked accessor; the backend interface with thread-pinned vCPUs; the
   scripted mock backend; the MMIO bus, a debug console and the first vCPU loop;
   `embercell selftest` and `test_all.sh`.
+- **0.0.2, exception decoding**: the ARM64 exception-syndrome decoder (data
+  and instruction aborts, fault codes, HVC, SMC, BRK, system registers, wait
+  instructions); the loop emulating device loads and stores from raw data
+  aborts and stepping the PC; mock register steps.
 
 ## Groundwork still to do (any host, no hypervisor needed)
 
-- **0.0.2**: the ARM64 exception-syndrome decoder (data aborts, system
-  registers, HVC/SMC), and the loop decoding raw exceptions into device
-  accesses.
 - **0.0.3**: the device-tree writer and reader, round-trip tested, with `dtc`
   as a test-only reference.
 - **0.0.4**: the PL011 serial port and the ARM64 kernel `Image` header parser.

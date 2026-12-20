@@ -32,6 +32,14 @@ pub enum MockStep {
         /// What.
         data: Vec<u8>,
     },
+    /// Set a register, as guest code would (say, loading a character into
+    /// `W1` before storing it to a device), before the next exit.
+    SetReg {
+        /// Which register.
+        reg: Reg,
+        /// Its new value.
+        value: u64,
+    },
 }
 
 /// What the mock saw, for tests to check.
@@ -167,6 +175,7 @@ impl Vcpu for MockVcpu {
         loop {
             match self.steps.pop_front() {
                 Some(MockStep::GuestWrite { addr, data }) => self.memory.write(addr, &data)?,
+                Some(MockStep::SetReg { reg, value }) => self.regs[reg.index()?] = value,
                 Some(MockStep::Exit(exit)) => {
                     if let VcpuExit::Mmio(access) = exit {
                         self.read_pending = access.kind == MmioKind::Read;

@@ -1,14 +1,27 @@
 //! Run a vCPU and handle its exits: the heart of the hypervisor.
 //!
 //! [`run_vcpu`] enters the guest, and each time the guest needs the host it
-//! looks at why, handles what it can (device accesses so far) and goes back
-//! in. It returns when the vCPU should stop or when an exit needs code that
-//! does not exist yet. Version 0.2 adds raw-exception decoding, PSCI and the
-//! timer here.
+//! looks at why, handles what it can and goes back in. It returns when the
+//! vCPU should stop or when an exit needs code that does not exist yet.
+//!
+//! Device accesses arrive two ways (see `docs/ARCHITECTURE.md`):
+//!
+//! - **Decoded** ([`VcpuExit::Mmio`], KVM): address, size and value given.
+//! - **Raw** ([`VcpuExit::Exception`], Hypervisor.framework): a data abort
+//!   whose syndrome names the size, register and direction. The loop decodes
+//!   it, moves the value between the register and the device, and steps the
+//!   guest's program counter past the instruction.
+//!
+//! Version 0.2 adds PSCI and the timer here.
 
+use crate::arch::aarch64::Reg;
+use crate::arch::aarch64::esr::{self, DataAbort, Exception};
 use crate::backend::{MmioKind, Vcpu, VcpuExit};
 use crate::error::{Error, Result};
 use crate::mmio::{MmioBus, Routed};
+
+/// Size of every ARM64 instruction, which the program counter steps over.
+const INSTRUCTION_SIZE: u64 = 4;
 
 /// Why [`run_vcpu`] returned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,13 +80,63 @@ pub fn run_vcpu<V: Vcpu + ?Sized>(
                     stats.unmapped += 1;
                 }
             }
+            VcpuExit::Exception(info) => match esr::decode(info.syndrome) {
+                Exception::DataAbort(abort)
+                    if abort.is_emulatable_access() && esr::is_32bit_instruction(info.syndrome) =>
+                {
+                    let routed = emulate_data_abort(vcpu, bus, &abort, info.physical_address)?;
+                    if abort.write {
+                        stats.mmio_writes += 1;
+                    } else {
+                        stats.mmio_reads += 1;
+                    }
+                    if routed == Routed::Unmapped {
+                        stats.unmapped += 1;
+                    }
+                }
+                _ => return Ok(Stop::Unhandled(exit)),
+            },
             VcpuExit::Shutdown => return Ok(Stop::Shutdown),
             VcpuExit::Canceled => return Ok(Stop::Canceled),
-            other @ (VcpuExit::Exception(_) | VcpuExit::VtimerActivated) => {
-                return Ok(Stop::Unhandled(other));
-            }
+            VcpuExit::VtimerActivated => return Ok(Stop::Unhandled(exit)),
         }
     }
+}
+
+/// Carry out a guest load or store to a device, from its data-abort
+/// syndrome, then step the guest past the instruction.
+///
+/// A store sends the low `access_size` bytes of the register (0 for the zero
+/// register). A load puts the device's answer in the register, extended as
+/// the instruction asks; a load into the zero register is discarded. The
+/// register number is 0 to 31 by construction (a 5-bit field), and 31 never
+/// reaches [`Reg::X`].
+fn emulate_data_abort<V: Vcpu + ?Sized>(
+    vcpu: &mut V,
+    bus: &MmioBus,
+    abort: &DataAbort,
+    addr: u64,
+) -> Result<Routed> {
+    const ZERO_REGISTER: u8 = 31;
+    let len = usize::from(abort.access_size);
+    let routed = if abort.write {
+        let value = match abort.register {
+            ZERO_REGISTER => 0,
+            n => vcpu.get_reg(Reg::X(n))?,
+        };
+        bus.write(addr, &value.to_le_bytes()[..len])?
+    } else {
+        let mut buf = [0u8; 8];
+        let routed = bus.read(addr, &mut buf[..len])?;
+        if abort.register != ZERO_REGISTER {
+            let value = abort.load_value(u64::from_le_bytes(buf));
+            vcpu.set_reg(Reg::X(abort.register), value)?;
+        }
+        routed
+    };
+    let pc = vcpu.get_reg(Reg::Pc)?;
+    vcpu.set_reg(Reg::Pc, pc.wrapping_add(INSTRUCTION_SIZE))?;
+    Ok(routed)
 }
 
 #[cfg(test)]
@@ -81,6 +144,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
+    use crate::arch::aarch64::esr::DataAbort;
     use crate::backend::{Backend, ExceptionInfo, MmioAccess, Vm};
     use crate::devices::debug_console::{self, DebugConsole};
     use crate::memory::{GRANULE, GuestAddress, GuestMemory};
@@ -167,16 +231,16 @@ mod tests {
     #[test]
     fn unknown_exits_stop_the_loop() {
         let backend = MockBackend::new();
-        let raw = VcpuExit::Exception(ExceptionInfo {
-            syndrome: 0x9300_0046,
+        let hvc = VcpuExit::Exception(ExceptionInfo {
+            syndrome: 0x5a00_0000,
             virtual_address: 0,
-            physical_address: CONSOLE,
+            physical_address: 0,
         });
-        backend.script(0, vec![MockStep::Exit(raw)]);
+        backend.script(0, vec![MockStep::Exit(hvc)]);
         let vm = backend.create_vm(memory()).unwrap();
         let mut vcpu = vm.create_vcpu(0).unwrap();
         let stop = run_vcpu(&mut vcpu, &MmioBus::new(), &mut LoopStats::default()).unwrap();
-        assert_eq!(stop, Stop::Unhandled(raw));
+        assert_eq!(stop, Stop::Unhandled(hvc));
     }
 
     #[test]
@@ -221,5 +285,249 @@ mod tests {
         let created = log.lock().unwrap().created_vcpus.clone();
         assert_eq!(created.len(), 2);
         assert!(created.iter().all(|&(_, thread)| thread != main));
+    }
+
+    // ---- Device accesses reported as raw data aborts (Hypervisor.framework) ----
+
+    /// A device that answers every read with 0x80 in each byte and records
+    /// every write.
+    #[derive(Default)]
+    struct Probe {
+        writes: Vec<(u64, Vec<u8>)>,
+    }
+
+    impl crate::mmio::MmioDevice for Probe {
+        fn name(&self) -> &'static str {
+            "probe"
+        }
+        fn read(&mut self, _offset: u64, data: &mut [u8]) {
+            data.fill(0x80);
+        }
+        fn write(&mut self, offset: u64, data: &[u8]) {
+            self.writes.push((offset, data.to_vec()));
+        }
+    }
+
+    const PROBE: u64 = 0x0a00_0000;
+
+    fn abort(size: u8, register: u8, write: bool) -> DataAbort {
+        DataAbort {
+            syndrome_valid: true,
+            access_size: size,
+            sign_extend: false,
+            register,
+            sixty_four_bit: false,
+            acquire_release: false,
+            fault_address_invalid: false,
+            external_abort: false,
+            cache_maintenance: false,
+            stage1_walk: false,
+            write,
+            status: esr::FaultStatus::Translation(2),
+        }
+    }
+
+    fn raw(abort: DataAbort, addr: u64) -> MockStep {
+        MockStep::Exit(VcpuExit::Exception(ExceptionInfo {
+            syndrome: abort.to_esr(),
+            virtual_address: addr,
+            physical_address: addr,
+        }))
+    }
+
+    /// Runs a script against a bus holding the probe and the console, with
+    /// the guest's PC starting at the bottom of RAM.
+    fn run_raw(script: Vec<MockStep>) -> (crate::mock::MockVcpu, Stop, Arc<Mutex<Probe>>) {
+        let backend = MockBackend::new();
+        let mut steps = vec![MockStep::SetReg {
+            reg: Reg::Pc,
+            value: RAM,
+        }];
+        steps.extend(script);
+        backend.script(0, steps);
+        let probe = Arc::new(Mutex::new(Probe::default()));
+        let mut bus = MmioBus::new();
+        bus.insert(PROBE, 0x1000, probe.clone()).unwrap();
+        let vm = backend.create_vm(memory()).unwrap();
+        let mut vcpu = vm.create_vcpu(0).unwrap();
+        let stop = run_vcpu(&mut vcpu, &bus, &mut LoopStats::default()).unwrap();
+        (vcpu, stop, probe)
+    }
+
+    #[test]
+    fn raw_stores_send_the_register_and_step_the_pc() {
+        let (vcpu, stop, probe) = run_raw(vec![
+            // strb w1, [x0]  with w1 = 0x1234 (only the low byte goes out)
+            MockStep::SetReg {
+                reg: Reg::X(1),
+                value: 0x1234,
+            },
+            raw(abort(1, 1, true), PROBE),
+            // str x5, [x0, #8]
+            MockStep::SetReg {
+                reg: Reg::X(5),
+                value: 0x1122_3344_5566_7788,
+            },
+            raw(
+                DataAbort {
+                    sixty_four_bit: true,
+                    ..abort(8, 5, true)
+                },
+                PROBE + 8,
+            ),
+            // str wzr, [x0, #16]: the zero register stores 0
+            raw(abort(4, 31, true), PROBE + 16),
+            MockStep::Exit(VcpuExit::Shutdown),
+        ]);
+        assert_eq!(stop, Stop::Shutdown);
+        assert_eq!(
+            probe.lock().unwrap().writes,
+            vec![
+                (0, vec![0x34]),
+                (8, 0x1122_3344_5566_7788u64.to_le_bytes().to_vec()),
+                (16, vec![0, 0, 0, 0]),
+            ]
+        );
+        assert_eq!(
+            vcpu.get_reg(Reg::Pc).unwrap(),
+            RAM + 12,
+            "three instructions"
+        );
+    }
+
+    #[test]
+    fn raw_loads_fill_the_register_as_the_instruction_asks() {
+        let (vcpu, _, _) = run_raw(vec![
+            // ldrb w2, [x0]: 0x80 zero-extended
+            MockStep::SetReg {
+                reg: Reg::X(2),
+                value: u64::MAX,
+            },
+            raw(abort(1, 2, false), PROBE),
+            // ldrsb x3, [x0]: 0x80 sign-extended to 64 bits
+            raw(
+                DataAbort {
+                    sign_extend: true,
+                    sixty_four_bit: true,
+                    ..abort(1, 3, false)
+                },
+                PROBE,
+            ),
+            // ldrsh w4, [x0]: 0x8080 sign-extended to 32 bits, top half clear
+            raw(
+                DataAbort {
+                    sign_extend: true,
+                    ..abort(2, 4, false)
+                },
+                PROBE,
+            ),
+            // ldr x5, [x0]
+            raw(
+                DataAbort {
+                    sixty_four_bit: true,
+                    ..abort(8, 5, false)
+                },
+                PROBE,
+            ),
+            // ldr wzr, [x0]: discarded
+            raw(abort(4, 31, false), PROBE),
+            MockStep::Exit(VcpuExit::Shutdown),
+        ]);
+        assert_eq!(vcpu.get_reg(Reg::X(2)).unwrap(), 0x80);
+        assert_eq!(vcpu.get_reg(Reg::X(3)).unwrap(), 0xffff_ffff_ffff_ff80);
+        assert_eq!(vcpu.get_reg(Reg::X(4)).unwrap(), 0xffff_8080);
+        assert_eq!(vcpu.get_reg(Reg::X(5)).unwrap(), 0x8080_8080_8080_8080);
+        assert_eq!(vcpu.get_reg(Reg::Pc).unwrap(), RAM + 20);
+    }
+
+    #[test]
+    fn raw_accesses_to_nothing_read_zero() {
+        let (vcpu, _, _) = run_raw(vec![
+            MockStep::SetReg {
+                reg: Reg::X(6),
+                value: 7,
+            },
+            raw(
+                DataAbort {
+                    sixty_four_bit: true,
+                    ..abort(8, 6, false)
+                },
+                0xdead_0000,
+            ),
+            MockStep::Exit(VcpuExit::Shutdown),
+        ]);
+        assert_eq!(vcpu.get_reg(Reg::X(6)).unwrap(), 0);
+    }
+
+    /// Aborts the loop cannot emulate from the syndrome stop it with the PC
+    /// untouched, so nothing is half-done.
+    #[test]
+    fn unemulatable_aborts_stop_without_side_effects() {
+        let cases = [
+            DataAbort {
+                syndrome_valid: false,
+                ..abort(4, 1, true)
+            },
+            DataAbort {
+                external_abort: true,
+                ..abort(4, 1, true)
+            },
+            DataAbort {
+                status: esr::FaultStatus::Permission(3),
+                ..abort(4, 1, true)
+            },
+        ];
+        for case in cases {
+            let (vcpu, stop, probe) = run_raw(vec![raw(case, PROBE)]);
+            assert!(
+                matches!(stop, Stop::Unhandled(VcpuExit::Exception(_))),
+                "{case:?}"
+            );
+            assert_eq!(vcpu.get_reg(Reg::Pc).unwrap(), RAM);
+            assert!(probe.lock().unwrap().writes.is_empty());
+        }
+        // A 16-bit instruction length cannot happen in ARM64 code.
+        let backend = MockBackend::new();
+        let esr = abort(4, 1, true).to_esr() & !(1 << 25);
+        let exit = VcpuExit::Exception(ExceptionInfo {
+            syndrome: esr,
+            virtual_address: PROBE,
+            physical_address: PROBE,
+        });
+        backend.script(0, vec![MockStep::Exit(exit)]);
+        let vm = backend.create_vm(memory()).unwrap();
+        let mut vcpu = vm.create_vcpu(0).unwrap();
+        let stop = run_vcpu(&mut vcpu, &MmioBus::new(), &mut LoopStats::default()).unwrap();
+        assert_eq!(stop, Stop::Unhandled(exit));
+    }
+
+    /// Every possible data-abort syndrome, randomly, at random addresses:
+    /// the loop never panics and either emulates or stops cleanly.
+    #[test]
+    fn random_raw_aborts_never_panic() {
+        let mut rng = crate::testutil::Rng::new(0x000a_b047);
+        for _ in 0..20_000 {
+            let syndrome =
+                (u64::from(esr::class::DABT_LOWER) << 26) | (rng.next_u64() & 0x03ff_ffff);
+            let addr = match rng.below(3) {
+                0 => PROBE + rng.below(0x1100),
+                1 => rng.next_u64(),
+                _ => RAM + rng.below(GRANULE),
+            };
+            let exit = VcpuExit::Exception(ExceptionInfo {
+                syndrome,
+                virtual_address: addr,
+                physical_address: addr,
+            });
+            let (_, stop, _) = run_raw(vec![
+                MockStep::SetReg {
+                    reg: Reg::X((rng.below(31)) as u8),
+                    value: rng.next_u64(),
+                },
+                MockStep::Exit(exit),
+                MockStep::Exit(VcpuExit::Shutdown),
+            ]);
+            assert!(matches!(stop, Stop::Shutdown | Stop::Unhandled(_)));
+        }
     }
 }

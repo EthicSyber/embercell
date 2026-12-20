@@ -1,6 +1,9 @@
 //! ARM64 (AArch64) definitions.
 //!
-//! Version 0.2 adds the exception-syndrome (ESR) decoder here.
+//! - Registers ([`Reg`]) and the entry processor state.
+//! - [`esr`]: the exception-syndrome decoder.
+
+pub mod esr;
 
 use crate::error::{Error, Result};
 
