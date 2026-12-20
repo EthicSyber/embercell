@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.0.5, virtio (2026-12-20)
+
+- `virtio::queue`: split virtqueues. `pop` copies each descriptor out of
+  guest memory once and checks the chain (indices, loops, length, buffer
+  bounds, readable before writable, no unoffered indirect descriptors);
+  `add_used` publishes answers with the right memory ordering; the
+  available ring's no-interrupt flag is honoured. `ChainReader` and
+  `ChainWriter` treat a chain's buffers as one stream. Tested with
+  hand-broken chains, an index wrap past 65,535, and 20,000 random hostile
+  rings.
+- `virtio::mmio`: the virtio-mmio transport, version 2. Feature agreement
+  (VERSION_1 required, nothing unoffered accepted), queue setup validated
+  before a queue can be ready, the rules a driver must follow enforced, and
+  DEVICE_NEEDS_RESET with a configuration interrupt when a ring breaks them.
+  Tested by walking Linux's own setup sequence, and with random register
+  traffic from four threads.
+- `virtio::rng`: the entropy device, filling guest buffers from the host's
+  `/dev/urandom`, at most 64 KiB per request.
+- `GuestMemory::check`, `read_u16` and `write_u16`.
+
 ## 0.0.4, serial port and kernel images (2026-12-20)
 
 - `devices::pl011`: the Arm PL011 UART that Linux's `amba-pl011` driver and

@@ -15,6 +15,7 @@
 //! - [`irq`]: interrupt lines from devices.
 //! - [`boot`]: loading a kernel into guest memory.
 //! - [`fdt`]: the flattened device tree, which tells a guest kernel its hardware.
+//! - [`virtio`]: virtqueues, the virtio-mmio transport and virtio devices.
 //! - [`vcpu_loop`]: run a vCPU and handle its exits.
 //! - [`arch`]: architecture definitions (ARM64).
 //!
@@ -39,6 +40,7 @@ pub mod memory;
 pub mod mmio;
 pub mod mock;
 pub mod vcpu_loop;
+pub mod virtio;
 
 #[cfg(test)]
 pub(crate) mod testutil;

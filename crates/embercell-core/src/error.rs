@@ -56,6 +56,8 @@ pub enum Error {
         /// The vCPU whose script ran out.
         vcpu: u32,
     },
+    /// A virtqueue holds something no correct driver would put there.
+    InvalidQueue(&'static str),
     /// A kernel image is malformed or cannot be placed.
     InvalidKernel(&'static str),
     /// A device tree is malformed, or a name or value in it is invalid.
@@ -89,6 +91,7 @@ impl fmt::Display for Error {
             Error::ScriptExhausted { vcpu } => {
                 write!(f, "mock vCPU {vcpu} ran out of scripted steps")
             }
+            Error::InvalidQueue(why) => write!(f, "invalid virtqueue: {why}"),
             Error::InvalidKernel(why) => write!(f, "invalid kernel image: {why}"),
             Error::InvalidDeviceTree(why) => write!(f, "invalid device tree: {why}"),
             Error::Unsupported(what) => write!(f, "unsupported: {what}"),

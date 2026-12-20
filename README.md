@@ -5,10 +5,11 @@ through Apple's Hypervisor.framework, later on Linux through KVM, with every
 device written by hand and fuzzed every step of the way. The sibling of
 brightkiln, EthicSyber's graphics and media library.
 
-Status: **groundwork** (0.0.4). The OS-independent core, the backend
+Status: **groundwork** (0.0.5). The OS-independent core, the backend
 interface, a scripted mock backend, the ARM64 exception decoder, the
-device-tree writer and reader, the PL011 serial port and the kernel image
-loader are in place and tested. No real guest
+device-tree writer and reader, the PL011 serial port, the kernel image
+loader, virtqueues, the virtio-mmio transport and the virtio entropy device
+are in place and tested. No real guest
 runs yet; version 0.1 adds the Hypervisor.framework backend and the first
 real guest.
 

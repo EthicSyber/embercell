@@ -22,11 +22,11 @@ ships with tests, docs and a demo, and counts as done when
 - **0.0.4, serial port and kernel images**: the PL011 UART with its
   interrupts and ID registers, interrupt lines, the ARM64 `Image` header,
   placement and loading, and `embercell inspect-kernel`.
+- **0.0.5, virtio**: split virtqueues with chain readers and writers, the
+  virtio-mmio transport (version 2), and the virtio entropy device.
 
 ## Groundwork still to do (any host, no hypervisor needed)
 
-- **0.0.5**: split virtqueues and the virtio-mmio transport against mock guest
-  memory.
 - **0.0.6**: the fuzz harness and targets for everything above.
 
 ## Next, in order

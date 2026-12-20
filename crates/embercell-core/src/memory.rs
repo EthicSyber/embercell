@@ -184,6 +184,12 @@ impl GuestMemory {
             .ok_or(Error::OutOfBounds { addr, len })
     }
 
+    /// Check that `[addr, addr + len)` lies inside one region of guest RAM,
+    /// without touching it.
+    pub fn check(&self, addr: GuestAddress, len: u64) -> Result<()> {
+        self.locate(addr.0, len).map(|_| ())
+    }
+
     /// Copy guest bytes at `addr` into `buf`.
     pub fn read(&self, addr: GuestAddress, buf: &mut [u8]) -> Result<()> {
         let (region, off) = self.locate(addr.0, buf.len() as u64)?;
@@ -220,6 +226,16 @@ impl GuestMemory {
         let mut bytes = [0u8; N];
         self.read(addr, &mut bytes)?;
         Ok(bytes)
+    }
+
+    /// Read a little-endian `u16`.
+    pub fn read_u16(&self, addr: GuestAddress) -> Result<u16> {
+        self.read_le::<2>(addr).map(u16::from_le_bytes)
+    }
+
+    /// Write a little-endian `u16`.
+    pub fn write_u16(&self, addr: GuestAddress, value: u16) -> Result<()> {
+        self.write(addr, &value.to_le_bytes())
     }
 
     /// Read a little-endian `u32`.
