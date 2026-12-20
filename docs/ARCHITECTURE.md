@@ -27,16 +27,21 @@
   runs vCPUs, reports why they stopped. One per host: `embercell-hvf` on
   macOS (since 0.1; bindings in its `ffi.rs`, decision 0008),
   `embercell-kvm` on Linux (0.12), and the scripted mock for tests.
-- **Built-in guests** (`embercell_core::guests`): the hello guest, eight
-  ARM64 instructions that print through the PL011 and end with `HVC #0`.
-  `embercell hello` runs it on Hypervisor.framework; the core's tests run
-  the same host-side code against the mock with the exits it would make.
+- **Built-in guests** (`embercell_core::guests`): the hello guest, thirteen
+  ARM64 instructions that print through the PL011, ask for the PSCI version
+  and power off; and the timer guest, which arms the virtual timer and spins
+  until it fires. `embercell hello` runs the first on Hypervisor.framework,
+  the Mac-only test runs both, and the core's tests run the same host-side
+  code against the mock with the exits they make.
 - **GuestMemory**: the guest's RAM, owned by embercell and mapped into the VM
   by the backend. Devices reach it only through checked copies.
 - **MmioBus**: routes each guest device access to the device whose address
   range holds it.
 - **vCPU loop**: the hypervisor's heart; enters the guest, handles exits,
-  goes back in.
+  goes back in. Since 0.2 it answers PSCI calls (`arch/aarch64/psci.rs`),
+  reads listed trapped system registers as zero (`arch/aarch64/sysreg.rs`,
+  decision 0009), steps over `WFI` and `WFE`, and stops for the virtual
+  timer so its caller can deliver the interrupt.
 
 ## Two ways device accesses arrive
 

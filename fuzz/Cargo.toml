@@ -77,3 +77,10 @@ path = "fuzz_targets/vcpu_loop.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "psci"
+path = "fuzz_targets/psci.rs"
+test = false
+doc = false
+bench = false

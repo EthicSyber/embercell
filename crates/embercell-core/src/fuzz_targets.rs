@@ -23,8 +23,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::arch::aarch64::Reg;
-use crate::arch::aarch64::esr::{self, Exception};
+use crate::arch::aarch64::esr::{self, Exception, SysRegAccess};
+use crate::arch::aarch64::{Reg, psci};
 use crate::backend::{Backend, ExceptionInfo, MmioAccess, MmioKind, VcpuExit, Vm};
 use crate::boot::image::{self, ImageHeader};
 use crate::devices::pl011::{self, Pl011};
@@ -51,6 +51,7 @@ pub const TARGETS: &[(&str, Target)] = &[
     ("virtqueue", virtqueue),
     ("virtio_mmio", virtio_mmio),
     ("vcpu_loop", vcpu_loop),
+    ("psci", psci_call),
 ];
 
 const RAM: u64 = 0x4000_0000;
@@ -373,7 +374,9 @@ pub fn vcpu_loop(data: &[u8]) {
             2 => RAM + u64::from(input.u16()),
             _ => input.u64(),
         };
-        let step = match input.u8() % 4 {
+        // Selectors 0 to 3 are as they were before 0.2, so the committed
+        // corpus still means what it meant; 4 to 6 are the 0.2 exits.
+        let step = match input.u8() % 7 {
             0 => {
                 let iss = u64::from(input.u32()) & 0x03ff_ffff;
                 let syndrome = (u64::from(esr::class::DABT_LOWER) << 26) | iss;
@@ -397,13 +400,66 @@ pub fn vcpu_loop(data: &[u8]) {
                 };
                 VcpuExit::Mmio(MmioAccess { addr, len, kind })
             }
-            _ => {
+            3 => {
                 let reg = Reg::X(input.u8() % 31);
                 script.push(MockStep::SetReg {
                     reg,
                     value: input.u64(),
                 });
                 continue;
+            }
+            4 => {
+                // A PSCI call: a function ID (usually a real one), an
+                // argument, then HVC or SMC with immediate 0 or another.
+                let id = psci_function(&mut input);
+                script.push(MockStep::SetReg {
+                    reg: Reg::X(0),
+                    value: id,
+                });
+                script.push(MockStep::SetReg {
+                    reg: Reg::X(1),
+                    value: input.u64(),
+                });
+                let class = if input.u8() % 2 == 0 { 0x16u64 } else { 0x17 };
+                let imm = if input.u8() % 4 == 0 {
+                    u64::from(input.u16())
+                } else {
+                    0
+                };
+                VcpuExit::Exception(ExceptionInfo {
+                    syndrome: (class << 26) | (1 << 25) | imm,
+                    virtual_address: 0,
+                    physical_address: 0,
+                })
+            }
+            5 => {
+                // A trapped system register, often a debug or PMU one.
+                let access = SysRegAccess {
+                    op0: 2 + input.u8() % 2,
+                    op1: input.u8() % 8,
+                    crn: input.u8() % 16,
+                    crm: input.u8() % 16,
+                    op2: input.u8() % 8,
+                    rt: input.u8() % 32,
+                    read: input.u8() % 2 == 0,
+                };
+                VcpuExit::Exception(ExceptionInfo {
+                    syndrome: access.to_esr(),
+                    virtual_address: 0,
+                    physical_address: 0,
+                })
+            }
+            _ => {
+                // WFI, WFE, WFIT or WFET; sometimes the timer firing.
+                if input.u8() % 8 == 0 {
+                    VcpuExit::VtimerActivated
+                } else {
+                    VcpuExit::Exception(ExceptionInfo {
+                        syndrome: (0x01 << 26) | (1 << 25) | u64::from(input.u8() % 4),
+                        virtual_address: 0,
+                        physical_address: 0,
+                    })
+                }
             }
         };
         script.push(MockStep::Exit(step));
@@ -433,9 +489,68 @@ pub fn vcpu_loop(data: &[u8]) {
     // Keep going past exits the loop hands back, as a VMM would.
     for _ in 0..4096 {
         match run_vcpu(&mut vcpu, &bus, &mut stats) {
-            Ok(crate::vcpu_loop::Stop::Unhandled(_)) => continue,
+            Ok(crate::vcpu_loop::Stop::Unhandled(_) | crate::vcpu_loop::Stop::VtimerFired) => {
+                continue;
+            }
             _ => break,
         }
+    }
+}
+
+/// A PSCI function ID: mostly real ones, sometimes anything at all, with
+/// junk above bit 31 now and then (only `w0` names the function).
+fn psci_function(input: &mut Input<'_>) -> u64 {
+    use psci::function::*;
+    const KNOWN: [u32; 14] = [
+        SMCCC_VERSION,
+        SMCCC_ARCH_FEATURES,
+        PSCI_VERSION,
+        CPU_SUSPEND_32,
+        CPU_OFF,
+        CPU_ON_32,
+        AFFINITY_INFO_32,
+        MIGRATE_INFO_TYPE,
+        SYSTEM_OFF,
+        SYSTEM_RESET,
+        PSCI_FEATURES,
+        CPU_SUSPEND_64,
+        CPU_ON_64,
+        AFFINITY_INFO_64,
+    ];
+    let pick = input.u8();
+    let id = if pick < 0xc0 {
+        u64::from(KNOWN[usize::from(pick) % KNOWN.len()])
+    } else {
+        u64::from(input.u32())
+    };
+    if pick % 16 == 0 {
+        id | (u64::from(input.u32()) << 32)
+    } else {
+        id
+    }
+}
+
+/// PSCI: any call from any registers has an answer, and `PSCI_FEATURES`
+/// says a function is implemented exactly when calling it does something
+/// other than `NOT_SUPPORTED`.
+pub fn psci_call(data: &[u8]) {
+    let mut input = Input::new(data);
+    let x0 = psci_function(&mut input);
+    let args = [input.u64(), input.u64(), input.u64()];
+    let outcome = psci::call(x0, args);
+    let id = x0 as u32;
+    let features = psci::call(
+        u64::from(psci::function::PSCI_FEATURES),
+        [u64::from(id), 0, 0],
+    );
+    let says_implemented = features == psci::Outcome::Return(psci::status::SUCCESS);
+    assert_eq!(says_implemented, psci::implemented(id));
+    if !says_implemented {
+        assert_eq!(
+            outcome,
+            psci::Outcome::Return(psci::status::NOT_SUPPORTED),
+            "{id:#x}"
+        );
     }
 }
 
@@ -543,7 +658,16 @@ pub fn seeds() -> Vec<(&'static str, Vec<u8>)> {
     l.extend_from_slice(&0x0101_0046u32.to_le_bytes()); // strb w1: ISV, byte, SRT 1, WnR, DFSC 6
     l.extend_from_slice(&[0, 0x18, 0, 0]);
     l.extend_from_slice(&0x0182_0006u32.to_le_bytes()); // ldr w2: ISV, word, SRT 2, DFSC 6
+    // ...then, since 0.2: PSCI_VERSION by HVC, an MDSCR_EL1 read, a WFI.
+    l.extend_from_slice(&[0, 0, 0, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]); // KNOWN[2], x1 = 0, HVC #0
+    l.extend_from_slice(&[0, 0, 0, 5, 0, 0, 0, 2, 2, 5, 0]); // op0 2, op1 0, CRn 0, CRm 2, op2 2: MDSCR_EL1 into x5
+    l.extend_from_slice(&[0, 0, 0, 6, 1, 0]); // WFI
     seeds.push(("vcpu_loop", l));
+
+    // psci: PSCI_VERSION, then SYSTEM_OFF with junk above w0.
+    seeds.push(("psci", vec![2]));
+    // 64 picks KNOWN[64 % 14] = SYSTEM_OFF, and 64 % 16 == 0 adds junk above w0.
+    seeds.push(("psci", vec![64, 0xde, 0xad, 0xbe, 0xef]));
 
     seeds
 }
@@ -605,6 +729,17 @@ mod tests {
             panic!("not a data abort")
         };
         assert!(store.is_emulatable_access() && store.write && store.access_size == 1);
+        // The psci seeds ask for the version, and power off with junk
+        // above w0.
+        let mut version = Input::new(&[2]);
+        assert_eq!(
+            psci_function(&mut version),
+            u64::from(psci::function::PSCI_VERSION)
+        );
+        let mut off = Input::new(&[64, 0xde, 0xad, 0xbe, 0xef]);
+        let x0 = psci_function(&mut off);
+        assert_eq!(x0 as u32, psci::function::SYSTEM_OFF);
+        assert_ne!(x0 >> 32, 0);
         // The esr seed's first value is a data abort.
         let first = u64::from_le_bytes(seed("esr")[..8].try_into().unwrap());
         assert!(matches!(esr::decode(first), Exception::DataAbort(_)));

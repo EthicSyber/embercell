@@ -12,15 +12,18 @@ through Apple's Hypervisor.framework, later on Linux through KVM, with every
 device written in-house and fuzzed every step of the way. The sibling of
 brightkiln, EthicSyber's graphics and media library.
 
-Status: **foundation** (0.1). The first real guest runs on Hypervisor.framework
-on Apple Silicon: eight ARM64 instructions that print a line through
-embercell's own serial port. Under it, the OS-independent core, the backend
+Status: **CPU exceptions** (0.2). Real guests run on Hypervisor.framework on
+Apple Silicon: the hello guest prints a line through embercell's own serial
+port, asks for the PSCI version and powers itself off, and the timer guest's
+virtual timer fires. The vCPU loop answers PSCI calls, gives trapped debug
+and performance-monitor registers a safe meaning and steps over idle
+instructions. Under it, the OS-independent core, the backend
 interface, a scripted mock backend, the ARM64 exception decoder, the
 device-tree writer and reader, the PL011 serial port, the kernel image
 loader, virtqueues, the virtio-mmio transport and the virtio entropy device
 are in place, tested and fuzzed. Every error carries a code, the values
-involved, what was being done and how to fix it ([docs/ERRORS.md](docs/ERRORS.md)). Next, 0.2
-handles CPU exceptions and power-off, on the way to booting Linux in 0.3.
+involved, what was being done and how to fix it ([docs/ERRORS.md](docs/ERRORS.md)). Next, 0.3
+boots Linux to a shell.
 
 ## How it is built
 

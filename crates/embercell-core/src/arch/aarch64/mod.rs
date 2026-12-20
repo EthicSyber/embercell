@@ -4,6 +4,8 @@
 //! - [`esr`]: the exception-syndrome decoder.
 
 pub mod esr;
+pub mod psci;
+pub mod sysreg;
 
 use crate::error::{Error, ErrorKind, Result};
 

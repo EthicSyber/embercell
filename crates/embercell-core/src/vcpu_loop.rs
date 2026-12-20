@@ -12,10 +12,19 @@
 //!   it, moves the value between the register and the device, and steps the
 //!   guest's program counter past the instruction.
 //!
-//! Version 0.2 adds PSCI and the timer here.
+//! Since 0.2 the loop also answers:
+//!
+//! - **PSCI calls** (`HVC #0`, `SMC #0`): power off, reset, versions and
+//!   features ([`psci`]). The answer goes in `x0`.
+//! - **Trapped system registers** that [`sysreg`] lists: read as zero,
+//!   writes ignored. Any other register stops the loop, unhandled.
+//! - **Wait instructions** (`WFI`, `WFE`): stepped over, giving the host's
+//!   CPU back, since there are no interrupts to wait for until 0.3.
+//! - **The virtual timer firing**: the loop stops with [`Stop::VtimerFired`]
+//!   so its caller can deliver the interrupt (0.3, with the GIC).
 
-use crate::arch::aarch64::Reg;
-use crate::arch::aarch64::esr::{self, DataAbort, Exception};
+use crate::arch::aarch64::esr::{self, DataAbort, Exception, SysRegAccess};
+use crate::arch::aarch64::{Reg, psci, sysreg};
 use crate::backend::{MmioKind, Vcpu, VcpuExit};
 use crate::error::{Error, ErrorKind, Result};
 use crate::mmio::{MmioBus, Routed};
@@ -26,8 +35,13 @@ const INSTRUCTION_SIZE: u64 = 4;
 /// Why [`run_vcpu`] returned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
-    /// The guest powered off.
+    /// The guest powered off (PSCI `SYSTEM_OFF`, or the backend said so).
     Shutdown,
+    /// The guest asked for a reset (PSCI `SYSTEM_RESET`).
+    Reset,
+    /// The virtual timer fired. Hypervisor.framework masks it until the host
+    /// has delivered the interrupt, which needs the interrupt controller.
+    VtimerFired,
     /// Someone called [`Vm::request_exit`](crate::backend::Vm::request_exit).
     Canceled,
     /// An exit the loop cannot handle yet.
@@ -45,6 +59,12 @@ pub struct LoopStats {
     pub mmio_writes: u64,
     /// Device accesses that hit no device.
     pub unmapped: u64,
+    /// PSCI calls answered.
+    pub psci_calls: u64,
+    /// Trapped system registers read as zero or written and ignored.
+    pub sysregs: u64,
+    /// Wait instructions (`WFI`, `WFE`) stepped over.
+    pub waits: u64,
 }
 
 /// Run `vcpu` until it stops, routing device accesses through `bus`.
@@ -94,13 +114,76 @@ pub fn run_vcpu<V: Vcpu + ?Sized>(
                         stats.unmapped += 1;
                     }
                 }
+                // PSCI. HVC returns to the instruction after it; a trapped
+                // SMC returns to the SMC itself, so step over it.
+                Exception::Hvc { imm: 0 } => {
+                    stats.psci_calls += 1;
+                    if let Some(stop) = psci_call(vcpu)? {
+                        return Ok(stop);
+                    }
+                }
+                Exception::Smc { imm: 0 } => {
+                    stats.psci_calls += 1;
+                    if let Some(stop) = psci_call(vcpu)? {
+                        return Ok(stop);
+                    }
+                    step(vcpu)?;
+                }
+                Exception::SysReg(access)
+                    if esr::is_32bit_instruction(info.syndrome)
+                        && sysreg::lookup(&access).is_some() =>
+                {
+                    read_as_zero(vcpu, &access)?;
+                    stats.sysregs += 1;
+                    step(vcpu)?;
+                }
+                Exception::Wait(_) if esr::is_32bit_instruction(info.syndrome) => {
+                    stats.waits += 1;
+                    step(vcpu)?;
+                    std::thread::yield_now();
+                }
                 _ => return Ok(Stop::Unhandled(exit)),
             },
             VcpuExit::Shutdown => return Ok(Stop::Shutdown),
             VcpuExit::Canceled => return Ok(Stop::Canceled),
-            VcpuExit::VtimerActivated => return Ok(Stop::Unhandled(exit)),
+            VcpuExit::VtimerActivated => return Ok(Stop::VtimerFired),
         }
     }
+}
+
+/// Step the guest past the instruction that trapped.
+fn step<V: Vcpu + ?Sized>(vcpu: &mut V) -> Result<()> {
+    let pc = vcpu.get_reg(Reg::Pc)?;
+    vcpu.set_reg(Reg::Pc, pc.wrapping_add(INSTRUCTION_SIZE))
+}
+
+/// Answer a PSCI call from the guest's registers. `Some` when the VM should
+/// stop; otherwise the answer is in `x0`.
+fn psci_call<V: Vcpu + ?Sized>(vcpu: &mut V) -> Result<Option<Stop>> {
+    let x0 = vcpu.get_reg(Reg::X(0))?;
+    let args = [
+        vcpu.get_reg(Reg::X(1))?,
+        vcpu.get_reg(Reg::X(2))?,
+        vcpu.get_reg(Reg::X(3))?,
+    ];
+    match psci::call(x0, args) {
+        psci::Outcome::Return(value) => {
+            vcpu.set_reg(Reg::X(0), value)?;
+            Ok(None)
+        }
+        psci::Outcome::SystemOff => Ok(Some(Stop::Shutdown)),
+        psci::Outcome::SystemReset => Ok(Some(Stop::Reset)),
+    }
+}
+
+/// A listed system register: a read puts zero in the register named (the
+/// zero register discards it), a write is ignored.
+fn read_as_zero<V: Vcpu + ?Sized>(vcpu: &mut V, access: &SysRegAccess) -> Result<()> {
+    const ZERO_REGISTER: u8 = 31;
+    if access.read && access.rt != ZERO_REGISTER {
+        vcpu.set_reg(Reg::X(access.rt), 0)?;
+    }
+    Ok(())
 }
 
 /// Carry out a guest load or store to a device, from its data-abort
@@ -134,8 +217,7 @@ fn emulate_data_abort<V: Vcpu + ?Sized>(
         }
         routed
     };
-    let pc = vcpu.get_reg(Reg::Pc)?;
-    vcpu.set_reg(Reg::Pc, pc.wrapping_add(INSTRUCTION_SIZE))?;
+    step(vcpu)?;
     Ok(routed)
 }
 
@@ -267,6 +349,7 @@ mod tests {
             mmio_reads: 10,
             mmio_writes: 20,
             unmapped: 30,
+            ..LoopStats::default()
         };
         assert_eq!(
             run_vcpu(&mut vcpu, &bus, &mut stats).unwrap(),
@@ -278,16 +361,206 @@ mod tests {
                 exits: 110,
                 mmio_reads: 14,
                 mmio_writes: 25,
-                unmapped: 33
+                unmapped: 33,
+                ..LoopStats::default()
             }
         );
+    }
+
+    // -----------------------------------------------------------------
+    // 0.2: PSCI, system registers, waits, the timer
+
+    const HVC0: u64 = 0x5a00_0000; // EC 0x16, IL, imm 0
+    const SMC0: u64 = 0x5e00_0000; // EC 0x17, IL, imm 0
+
+    fn exception(syndrome: u64) -> MockStep {
+        MockStep::Exit(VcpuExit::Exception(ExceptionInfo {
+            syndrome,
+            virtual_address: 0,
+            physical_address: 0,
+        }))
+    }
+
+    fn set(reg: Reg, value: u64) -> MockStep {
+        MockStep::SetReg { reg, value }
+    }
+
+    /// Run `script` (then a final shutdown, if it gets that far) and return
+    /// the stop, the counters and the vCPU for inspection.
+    fn run_script(script: Vec<MockStep>) -> (Stop, LoopStats, crate::mock::MockVcpu) {
+        let backend = MockBackend::new();
+        let mut script = script;
+        script.push(MockStep::Exit(VcpuExit::Shutdown));
+        backend.script(0, script);
+        let vm = backend.create_vm(memory()).unwrap();
+        let mut vcpu = vm.create_vcpu(0).unwrap();
+        let mut stats = LoopStats::default();
+        let stop = run_vcpu(&mut vcpu, &MmioBus::new(), &mut stats).unwrap();
+        (stop, stats, vcpu)
+    }
+
+    #[test]
+    fn psci_answers_go_in_x0_and_hvc_keeps_the_pc() {
+        use crate::arch::aarch64::psci::{PSCI_1_1, function};
+        let (stop, stats, vcpu) = run_script(vec![
+            set(Reg::Pc, RAM + 0x20),
+            set(Reg::X(0), u64::from(function::PSCI_VERSION)),
+            exception(HVC0),
+        ]);
+        assert_eq!(stop, Stop::Shutdown);
+        assert_eq!(vcpu.get_reg(Reg::X(0)).unwrap(), PSCI_1_1);
+        assert_eq!(
+            vcpu.get_reg(Reg::Pc).unwrap(),
+            RAM + 0x20,
+            "HVC already returns past itself"
+        );
+        assert_eq!(stats.psci_calls, 1);
+    }
+
+    #[test]
+    fn smc_calls_step_past_the_smc() {
+        use crate::arch::aarch64::psci::{function, status};
+        let (_, stats, vcpu) = run_script(vec![
+            set(Reg::Pc, RAM + 0x40),
+            set(Reg::X(0), u64::from(function::CPU_ON_64)),
+            exception(SMC0),
+        ]);
+        assert_eq!(vcpu.get_reg(Reg::X(0)).unwrap(), status::NOT_SUPPORTED);
+        assert_eq!(vcpu.get_reg(Reg::Pc).unwrap(), RAM + 0x44);
+        assert_eq!(stats.psci_calls, 1);
+    }
+
+    #[test]
+    fn psci_powers_off_and_resets() {
+        use crate::arch::aarch64::psci::function;
+        for (id, expected) in [
+            (function::SYSTEM_OFF, Stop::Shutdown),
+            (function::SYSTEM_RESET, Stop::Reset),
+        ] {
+            for call in [HVC0, SMC0] {
+                let backend = MockBackend::new();
+                // No shutdown step: the call itself must end the run.
+                backend.script(0, vec![set(Reg::X(0), u64::from(id)), exception(call)]);
+                let vm = backend.create_vm(memory()).unwrap();
+                let mut vcpu = vm.create_vcpu(0).unwrap();
+                let stop = run_vcpu(&mut vcpu, &MmioBus::new(), &mut LoopStats::default()).unwrap();
+                assert_eq!(stop, expected, "{id:#x} by {call:#x}");
+            }
+        }
+    }
+
+    #[test]
+    fn listed_system_registers_read_as_zero_and_ignore_writes() {
+        use crate::arch::aarch64::esr::SysRegAccess;
+        let access = |rt, read| SysRegAccess {
+            op0: 2,
+            op1: 0,
+            crn: 0,
+            crm: 2,
+            op2: 2, // MDSCR_EL1
+            rt,
+            read,
+        };
+        let (stop, stats, vcpu) = run_script(vec![
+            set(Reg::Pc, RAM),
+            set(Reg::X(5), 0xdead),
+            exception(access(5, true).to_esr()), // mrs x5, mdscr_el1
+            set(Reg::X(6), 0xbeef),
+            exception(access(6, false).to_esr()), // msr mdscr_el1, x6
+            exception(access(31, true).to_esr()), // mrs xzr: discarded
+        ]);
+        assert_eq!(stop, Stop::Shutdown);
+        assert_eq!(vcpu.get_reg(Reg::X(5)).unwrap(), 0, "read as zero");
+        assert_eq!(
+            vcpu.get_reg(Reg::X(6)).unwrap(),
+            0xbeef,
+            "a write changes nothing"
+        );
+        assert_eq!(
+            vcpu.get_reg(Reg::Pc).unwrap(),
+            RAM + 12,
+            "three instructions stepped"
+        );
+        assert_eq!(stats.sysregs, 3);
+    }
+
+    #[test]
+    fn unlisted_system_registers_stop_unhandled_and_untouched() {
+        use crate::arch::aarch64::esr::SysRegAccess;
+        let sctlr = SysRegAccess {
+            op0: 3,
+            op1: 0,
+            crn: 1,
+            crm: 0,
+            op2: 0,
+            rt: 2,
+            read: true,
+        };
+        let backend = MockBackend::new();
+        backend.script(
+            0,
+            vec![
+                set(Reg::Pc, RAM),
+                set(Reg::X(2), 7),
+                exception(sctlr.to_esr()),
+            ],
+        );
+        let vm = backend.create_vm(memory()).unwrap();
+        let mut vcpu = vm.create_vcpu(0).unwrap();
+        let mut stats = LoopStats::default();
+        let stop = run_vcpu(&mut vcpu, &MmioBus::new(), &mut stats).unwrap();
+        assert!(
+            matches!(stop, Stop::Unhandled(VcpuExit::Exception(_))),
+            "{stop:?}"
+        );
+        assert_eq!(vcpu.get_reg(Reg::X(2)).unwrap(), 7);
+        assert_eq!(vcpu.get_reg(Reg::Pc).unwrap(), RAM);
+        assert_eq!(stats.sysregs, 0);
+    }
+
+    #[test]
+    fn wait_instructions_are_stepped_over() {
+        let (stop, stats, vcpu) = run_script(vec![
+            set(Reg::Pc, RAM),
+            exception(0x0600_0000), // wfi
+            exception(0x0600_0001), // wfe
+        ]);
+        assert_eq!(stop, Stop::Shutdown);
+        assert_eq!(vcpu.get_reg(Reg::Pc).unwrap(), RAM + 8);
+        assert_eq!(stats.waits, 2);
+    }
+
+    #[test]
+    fn sixteen_bit_traps_are_not_emulated() {
+        // A wait or register trap reported with IL clear came from a 16-bit
+        // instruction, which ARM64 guests never run: refuse, do not step 4.
+        for syndrome in [0x0400_0000u64, 0x6230_0061 & !(1 << 25)] {
+            let backend = MockBackend::new();
+            backend.script(0, vec![set(Reg::Pc, RAM), exception(syndrome)]);
+            let vm = backend.create_vm(memory()).unwrap();
+            let mut vcpu = vm.create_vcpu(0).unwrap();
+            let stop = run_vcpu(&mut vcpu, &MmioBus::new(), &mut LoopStats::default()).unwrap();
+            assert!(
+                matches!(stop, Stop::Unhandled(_)),
+                "{syndrome:#x}: {stop:?}"
+            );
+            assert_eq!(vcpu.get_reg(Reg::Pc).unwrap(), RAM);
+        }
+    }
+
+    #[test]
+    fn the_timer_firing_stops_the_loop() {
+        let (stop, stats, _) = run_script(vec![MockStep::Exit(VcpuExit::VtimerActivated)]);
+        assert_eq!(stop, Stop::VtimerFired);
+        assert_eq!(stats.exits, 1);
     }
 
     #[test]
     fn unknown_exits_stop_the_loop() {
         let backend = MockBackend::new();
+        // HVC #1 is not PSCI (that is HVC #0).
         let hvc = VcpuExit::Exception(ExceptionInfo {
-            syndrome: 0x5a00_0000,
+            syndrome: 0x5a00_0001,
             virtual_address: 0,
             physical_address: 0,
         });

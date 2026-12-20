@@ -49,6 +49,8 @@ it in the same commit.
 | Exhausting the host through one request | Per-request work is capped (64 KiB per entropy request) | `virtio/rng.rs` |
 | Privilege | embercell never runs as root; privileged pieces (vmnet) are separate helpers | `docs/CONVENTIONS.md` |
 | Malformed files | Device trees and kernel images are parsed as hostile input, with limits on size and depth | `fdt/reader.rs`, `boot/image.rs` |
+| A guest probing trapped system registers | An explicit table gives debug and PMU registers a safe meaning (read zero, ignore writes); anything else stops the loop and is reported, never guessed | `arch/aarch64/sysreg.rs` (decision 0009) |
+| Malformed PSCI calls | A total function of the registers: every call has an answer, unknown ones `NOT_SUPPORTED`; fuzzed, with `PSCI_FEATURES` checked against what calls do | `arch/aarch64/psci.rs`, `fuzz_targets.rs` |
 | The guest reaching freed host memory | Guest RAM is mapped from embercell's own allocations, which the VM keeps alive until `hv_vm_destroy` has unmapped them; a vCPU keeps its VM alive | `embercell-hvf/src/ffi.rs` (decision 0008) |
 | Misusing the hypervisor API | All framework calls in one audited file behind safe types; vCPUs cannot change threads; one VM per process enforced with a clear error | `embercell-hvf/src/ffi.rs` (decision 0008) |
 

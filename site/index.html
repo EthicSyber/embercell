@@ -175,7 +175,7 @@
     <div>
       <h1>A hypervisor, built from the ground up.</h1>
       <p class="lede">embercell is an in-house Type-2 hypervisor in Rust. It runs ARM64 guests on Apple Silicon through Hypervisor.framework, with every device written from scratch and fuzzed at every step.</p>
-      <p class="status"><strong>Version 0.1:</strong> its first real guest runs on an M4 Pro. Booting Linux comes in 0.3.</p>
+      <p class="status"><strong>Version 0.2:</strong> real guests run on an M4 Pro and power themselves off. Booting Linux comes in 0.3.</p>
       <div class="actions">
         <a class="button primary" href="https://github.com/EthicSyber/embercell">View on GitHub</a>
         <a class="button" href="api/">Read the API docs</a>
@@ -188,15 +188,20 @@
         <button class="replay" type="button" id="replay">Run it again</button>
       </div>
       <div class="machine-body">
-        <ol class="listing" id="listing" aria-label="The hello guest's eight instructions">
+        <ol class="listing" id="listing" aria-label="The hello guest's thirteen instructions">
           <li><span class="addr">0x00</span><span>movz x1, #0x0900, lsl #16</span></li>
           <li><span class="addr">0x04</span><span>adr  x2, msg</span></li>
           <li><span class="addr">0x08</span><span>ldrb w3, [x2], #1</span></li>
           <li><span class="addr">0x0c</span><span>cbz  w3, 0x18</span></li>
           <li><span class="addr">0x10</span><span>strb w3, [x1]</span></li>
           <li><span class="addr">0x14</span><span>b    0x08</span></li>
-          <li><span class="addr">0x18</span><span>hvc  #0</span></li>
-          <li><span class="addr">0x1c</span><span>b    0x18</span></li>
+          <li><span class="addr">0x18</span><span>movz w0, #0x8400, lsl #16</span></li>
+          <li><span class="addr">0x1c</span><span>hvc  #0</span></li>
+          <li><span class="addr">0x20</span><span>mov  x4, x0</span></li>
+          <li><span class="addr">0x24</span><span>movz w0, #0x8400, lsl #16</span></li>
+          <li><span class="addr">0x28</span><span>movk w0, #0x0008</span></li>
+          <li><span class="addr">0x2c</span><span>hvc  #0</span></li>
+          <li><span class="addr">0x30</span><span>b    0x30</span></li>
         </ol>
         <div class="side">
           <div class="console" id="console" aria-hidden="true"></div>
@@ -206,7 +211,7 @@
           </div>
         </div>
       </div>
-      <figcaption class="machine-foot" id="machine-caption">The hello guest, replayed from a real run: each store to the serial port leaves the guest, and embercell finishes it.</figcaption>
+      <figcaption class="machine-foot" id="machine-caption">The hello guest, replayed from a real run: each store to the serial port leaves the guest and embercell finishes it, then the guest asks for the PSCI version and powers itself off.</figcaption>
     </figure>
   </div>
 
@@ -272,16 +277,16 @@
   <section>
     <div class="wrap">
       <h2>Measured, not claimed</h2>
-      <p class="intro">Every version has to pass the same bar on a Mac before it counts as done. These are the latest results.</p>
+      <p class="intro">Every version has to pass the same bar on a Mac before it counts as done. Each row is the most recent run of that check.</p>
       <table>
         <thead><tr><th scope="col">Check</th><th scope="col">Result</th><th scope="col">What it means</th></tr></thead>
         <tbody>
-          <tr><td>Fuzzing</td><td class="result">48.6 million runs</td><td>Random and mutated input through all eight parsers of guest-controlled data, with no crash.</td></tr>
-          <tr><td>Fuzz corpus</td><td class="result">2,658 inputs</td><td>Everything the fuzzer has found so far, committed and replayed on every test run.</td></tr>
+          <tr><td>Fuzzing</td><td class="result">98 million runs</td><td>Random and mutated input through all nine fuzz targets, a minute each, with no crash.</td></tr>
+          <tr><td>Fuzz corpus</td><td class="result">3,378 inputs</td><td>Everything the fuzzer has found so far, committed and replayed on every test run.</td></tr>
           <tr><td>Coverage</td><td class="result">94.6% of lines</td><td>Lines of the core reached by tests. Most of the rest are checks a 64-bit host cannot reach.</td></tr>
           <tr><td>Mutation testing</td><td class="result">1,063 mutants</td><td>The code broken a thousand small ways; the tests notice all but nine, and each of those nine is explained.</td></tr>
-          <tr><td>Miri</td><td class="result">136 tests</td><td>The core's tests run in Rust's interpreter for undefined behaviour, with strict pointer rules. Clean.</td></tr>
-          <tr><td>Real guest</td><td class="result">23 exits</td><td>The hello guest on an M4 Pro: 22 bytes to the serial port, then a call to the hypervisor, exactly as predicted.</td></tr>
+          <tr><td>Miri</td><td class="result">159 tests</td><td>The core's tests run in Rust's interpreter for undefined behaviour, with strict pointer rules. Clean.</td></tr>
+          <tr><td>Real guest</td><td class="result">24 exits</td><td>The hello guest on an M4 Pro: 22 bytes to the serial port, a PSCI version query and a power-off, exactly as predicted.</td></tr>
         </tbody>
       </table>
     </div>
@@ -311,11 +316,11 @@
       <p class="intro">About five pieces a version, each shipped with tests, docs and a demo. The groundwork needed no hypervisor at all; from 0.1 every version runs on real hardware.</p>
       <ol class="timeline">
         <li class="done"><span class="v">0.0.1 to 0.0.8, groundwork</span><p>Guest memory, the backend interface, the exception decoder, device trees, the serial port, the kernel loader, virtio, fuzzing, hardening and measurement, all without a hypervisor.</p></li>
-        <li class="now"><span class="v">0.1, foundation on the Mac</span><p>In-house Hypervisor.framework bindings, codesigning, and the first real guest.</p></li>
+        <li class="done"><span class="v">0.1, foundation on the Mac</span><p>In-house Hypervisor.framework bindings, codesigning, and the first real guest.</p></li>
+        <li class="now"><span class="v">0.2, CPU exceptions</span><p>Power control, system registers, idle instructions and the virtual timer; a guest that powers itself off.</p></li>
       </ol>
       <p class="phase">Next, to a full Debian</p>
       <ol class="timeline">
-        <li><span class="v">0.2, CPU exceptions</span><p>Power control, system registers and the virtual timer; a guest that powers itself off.</p></li>
         <li><span class="v">0.3, boot Linux</span><p>A real-time clock and interrupts; Linux to a shell in your terminal.</p></li>
         <li><span class="v">0.4, storage</span><p>Disks through virtio-blk; Debian booting from a disk image.</p></li>
         <li><span class="v">0.5, networking</span><p>A small privileged network helper and virtio-net, so <code>apt install</code> works.</p></li>
@@ -371,7 +376,7 @@ cargo doc --workspace --no-deps --open</pre>
       '<span class="prompt">$ cargo run -p embercell -- hello</span>\n' +
       '<span class="out">' + esc(out) + "</span>" +
       (done
-        ? '<span class="note">[hvf] the hello guest finished with hvc #0 after 23 exits (22 device writes), pc 0x4000001c</span>'
+        ? '<span class="note">[hvf] the hello guest was told PSCI 1.1 and powered off after 24 exits (22 device writes, 2 PSCI calls)</span>'
         : '<span class="cursor"></span>');
     exitsEl.textContent = exits;
     writesEl.textContent = writes;
@@ -382,17 +387,18 @@ cargo doc --workspace --no-deps --open</pre>
   }
 
   // The program, as the CPU runs it: [instruction index, kind, byte?]
+  // Exits with no byte are the two PSCI calls.
   function program() {
     const steps = [[0, "pc"], [1, "pc"]];
     for (const ch of MESSAGE) steps.push([2, "pc"], [3, "pc"], [4, "exit", ch], [5, "pc"]);
-    steps.push([2, "pc"], [3, "pc"], [6, "exit", null]);
+    steps.push([2, "pc"], [3, "pc"], [6, "pc"], [7, "exit", null], [8, "pc"], [9, "pc"], [10, "pc"], [11, "exit", null]);
     return steps;
   }
 
   function finish() {
     clearTimeout(timer);
-    mark(6, "exit");
-    render(MESSAGE, MESSAGE.length + 1, MESSAGE.length, true);
+    mark(11, "exit");
+    render(MESSAGE, MESSAGE.length + 2, MESSAGE.length, true);
     button.disabled = false;
   }
 

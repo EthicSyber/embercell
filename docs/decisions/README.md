@@ -17,3 +17,4 @@ change one, add a new record that replaces it; do not edit the old one.
 | [0006](0006-fuzz-targets-as-functions.md) | Fuzz targets are plain library functions | Accepted, 0.0.6 |
 | [0007](0007-guest-faults-stop-the-device.md) | A guest fault stops the device, never embercell | Accepted, 0.0.5 |
 | [0008](0008-hypervisor-framework-bindings.md) | In-house Hypervisor.framework bindings behind safe wrappers | Accepted, 0.1 |
+| [0009](0009-system-registers-listed-or-refused.md) | Trapped system registers are listed or refused, never guessed | Accepted, 0.2 |

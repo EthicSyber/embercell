@@ -14,8 +14,9 @@
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
+use embercell_core::arch::aarch64::psci;
 use embercell_core::backend::{Backend, Vm};
-use embercell_core::guests::hello;
+use embercell_core::guests::{hello, timer};
 use embercell_core::memory::{GRANULE, GuestAddress, GuestMemory};
 use embercell_hvf::HvfBackend;
 
@@ -33,28 +34,34 @@ impl Write for Shared {
 }
 
 #[test]
-fn hypervisor_framework_runs_the_hello_guest() {
+fn hypervisor_framework_runs_the_built_in_guests() {
     if std::env::var_os("EMBERCELL_NO_HYPERVISOR").is_some() {
         eprintln!("skipped: EMBERCELL_NO_HYPERVISOR is set");
         return;
     }
     let report = |e: embercell_core::Error| e.report(false);
 
-    // The guest prints its line and stops at hvc #0, after one exit per byte.
+    // The guest prints its line, one exit per byte, is told PSCI 1.1 and
+    // powers off. HVC returns past itself, as the architecture says.
     let console = Shared::default();
     let outcome =
         hello::run(&HvfBackend, console.clone()).unwrap_or_else(|e| panic!("{}", report(e)));
     assert_eq!(&*console.0.lock().unwrap(), hello::MESSAGE);
-    let n = hello::MESSAGE.len() as u64;
-    assert_eq!(outcome.stats.mmio_writes, n);
-    assert_eq!(outcome.stats.exits, n + 1);
+    assert_eq!(outcome.stats.mmio_writes, hello::MESSAGE.len() as u64);
+    assert_eq!(outcome.stats.exits, hello::EXITS);
+    assert_eq!(outcome.stats.psci_calls, 2);
     assert_eq!(outcome.stats.unmapped, 0);
-    let hvc = hello::LOAD_ADDRESS + hello::HVC_OFFSET;
-    assert!(
-        outcome.pc == hvc || outcome.pc == hvc + 4,
-        "pc {:#x}, expected the hvc at {hvc:#x} or just after it",
-        outcome.pc
+    assert_eq!(outcome.psci_version, psci::PSCI_1_1);
+    assert_eq!(outcome.pc, hello::LOAD_ADDRESS + hello::OFF_CALL_OFFSET + 4);
+
+    // The timer guest arms the virtual timer and spins until it fires.
+    let fired = timer::run(&HvfBackend).unwrap_or_else(|e| panic!("{}", report(e)));
+    assert_eq!(
+        fired.pc,
+        timer::LOAD_ADDRESS + timer::SPIN_OFFSET,
+        "fired while spinning"
     );
+    assert_eq!(fired.stats.exits, 1, "the timer was the only exit");
 
     // The VM is gone, so another can be made, and while it exists a second
     // one is refused with a clear error rather than HV_BUSY.

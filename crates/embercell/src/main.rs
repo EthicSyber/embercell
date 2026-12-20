@@ -8,7 +8,7 @@
 //!
 //! - `help`: list the commands.
 //! - `version`: print the version.
-//! - `hello`: run the hello guest, eight real ARM64 instructions, on
+//! - `hello`: run the hello guest, thirteen real ARM64 instructions, on
 //!   Hypervisor.framework (macOS on Apple Silicon). The binary must carry the
 //!   hypervisor entitlement: `cargo run` signs it; otherwise `scripts/sign.sh`.
 //! - `selftest`: run a scripted "hello guest" through the mock backend, the
@@ -247,8 +247,13 @@ fn hello() -> Result<()> {
     use embercell_core::guests::hello;
     let outcome = hello::run(&embercell_hvf::HvfBackend, std::io::stdout())?;
     eprintln!(
-        "[hvf] the hello guest finished with hvc #0 after {} exits ({} device writes), pc {:#x}",
-        outcome.stats.exits, outcome.stats.mmio_writes, outcome.pc
+        "[hvf] the hello guest was told PSCI {}.{} and powered off after {} exits \
+         ({} device writes, {} PSCI calls)",
+        outcome.psci_version >> 16,
+        outcome.psci_version & 0xffff,
+        outcome.stats.exits,
+        outcome.stats.mmio_writes,
+        outcome.stats.psci_calls
     );
     Ok(())
 }

@@ -3,7 +3,33 @@
 
 # Changelog
 
-## Unreleased
+## 0.2, CPU exceptions (2026-12-20)
+
+- **PSCI** (`arch/aarch64/psci.rs`): PSCI 1.1 over SMCCC 1.1, called with
+  `HVC #0` or `SMC #0`. Versions, `PSCI_FEATURES`, `MIGRATE_INFO_TYPE`,
+  `AFFINITY_INFO` for the one CPU, `SYSTEM_OFF` and `SYSTEM_RESET`; every
+  other call answers `NOT_SUPPORTED`. The loop stops with `Stop::Shutdown`
+  or the new `Stop::Reset`.
+- **Trapped system registers** (`arch/aarch64/sysreg.rs`): the OS lock,
+  debug control, all sixteen breakpoint and watchpoint pairs, claim tags and
+  the performance monitors read as zero and ignore writes; any other trapped
+  register stops the loop and is reported. Decision 0009.
+- **Idle instructions**: `WFI`, `WFE`, `WFIT` and `WFET` are stepped over and
+  the host thread yields. Traps from 16-bit instructions are refused.
+- **The virtual timer** firing stops the loop with the new
+  `Stop::VtimerFired`; delivering it as an interrupt comes with the GIC in
+  0.3.
+- **Guests**: the hello guest now asks for the PSCI version and powers off
+  (13 instructions, 24 exits); the new timer guest arms the virtual timer
+  and spins until it fires. The Mac-only test runs both.
+- **Counters**: the loop also counts PSCI calls, system registers and waits.
+- **Fuzzing**: a ninth target, `psci`, checks that `PSCI_FEATURES` agrees
+  with what each call does. The `vcpu_loop` target generates PSCI calls,
+  system-register traps, waits and timer exits; its existing selectors are
+  unchanged, so the committed corpus still means what it did.
+- The website's replay and facts follow the new hello guest.
+
+### Also since 0.1
 
 - **One look across the docs**, from the logo. `cargo doc` pages get an
   ember-on-steel theme (dark and Ayu in the brand's colours, light with

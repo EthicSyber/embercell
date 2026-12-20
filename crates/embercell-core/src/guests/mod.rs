@@ -2,3 +2,4 @@
 //! real hardware without any outside files.
 
 pub mod hello;
+pub mod timer;

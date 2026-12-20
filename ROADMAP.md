@@ -43,10 +43,14 @@ ships with tests, docs and a demo, and counts as done when
   cargo runner, and the first real guest: eight ARM64 instructions printing
   through the PL011.
 
+- **0.2, CPU exceptions**: PSCI 1.1 over SMCCC 1.1 (versions, features,
+  power off, reset); trapped debug and performance-monitor registers read
+  as zero, anything else refused (decision 0009); `WFI` and `WFE` stepped
+  over; virtual timer exits; the hello guest powering itself off and a timer
+  guest; a PSCI fuzz target.
+
 ## Next, in order
 
-- **0.2, CPU exceptions**: PSCI (version, system off, reset), virtual timer
-  exits, a guest that powers itself off.
 - **0.3, boot Linux**: PL031 clock, interrupts through the in-kernel GICv3,
   Linux to a shell in the Mac terminal.
 - **0.4, storage**: virtio-blk on raw images, virtio-rng, Debian from a disk.
