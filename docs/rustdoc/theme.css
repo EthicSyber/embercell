@@ -28,6 +28,14 @@
   --macro-link-color: #ff7a45;
   --keyword-link-color: #ff9f3f;
   --attribute-link-color: #c9a26b;
+  /* Rustdoc's dark theme draws the search box white with black text; with
+     the box darkened, its text must be light. */
+  --search-color: #e3e6eb;
+  --search-results-alias-color: #e3e6eb;
+  --search-results-grey-color: #7c8796;
+  --search-tab-button-selected-background: #2e3745;
+  --search-tab-button-not-selected-background: #151a21;
+  --search-tab-button-not-selected-border-top-color: #151a21;
   --search-input-focused-border-color: #ff8d01;
   --search-result-link-focus-background-color: #2e3745;
   --search-result-border-color: #2e3745;

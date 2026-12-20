@@ -12,6 +12,8 @@
   offline. Every Markdown page starts with the mark and a shared navigation
   line, and `docs/ERRORS.md` is generated with it. `test_all.sh` checks the
   rustdoc header is current. See "Look" in `docs/CONVENTIONS.md`.
+  A theme change rebuilds the docs on the next `cargo doc` (a build script
+  watches the header), and the search box keeps light text in dark themes.
 - **A website**, published to GitHub Pages: a single page, with no frameworks, that
   replays the hello guest's real run instruction by instruction, shows the
   cell's layers, the path of one device access, the latest measurements, a
