@@ -1,9 +1,12 @@
-# Runs the pure-logic half of scripts/test_all.sh on GitHub-hosted Linux
-# runners. Real guest boots need Hypervisor.framework, which hosted runners
-# cannot use, so the Mac run of test_all.sh stays the bar for each version.
+# Every push and pull request: the full test script on Linux (x86-64 and
+# ARM64) and macOS, Miri over the core, and a short fuzzing pass from the
+# committed corpus. Real guest boots need Hypervisor.framework, which hosted
+# runners cannot use, so a Mac run of test_all.sh stays the bar for a version.
 #
 # Never add a self-hosted runner to this workflow while the repository is
 # public: anyone's pull request could run code on that machine.
+#
+# macOS runners cost about ten times Linux minutes in a private repository.
 name: ci
 
 on:
@@ -22,8 +25,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # x86-64, and ARM64 (the guest architecture).
-        os: [ubuntu-latest, ubuntu-24.04-arm]
+        # x86-64 Linux, ARM64 Linux (the guest architecture), and macOS on
+        # Apple Silicon, where the Hypervisor.framework backend builds.
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -33,6 +37,41 @@ jobs:
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
       - name: Reference tools (test-only)
-        run: sudo apt-get install -y --no-install-recommends device-tree-compiler
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then brew install dtc
+          else sudo apt-get install -y --no-install-recommends device-tree-compiler; fi
       - name: test_all.sh
         run: ./scripts/test_all.sh
+
+  miri:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nightly toolchain with Miri
+        run: |
+          rustup toolchain install nightly --profile minimal --component miri,rust-src
+          cargo +nightly miri setup
+      - name: Miri over the core
+        env:
+          MIRIFLAGS: -Zmiri-strict-provenance
+        run: cargo +nightly miri test -p embercell-core --lib
+
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nightly toolchain and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          rustup default stable
+          cargo install cargo-fuzz --locked
+      - name: 30 seconds per target, from the committed corpus
+        run: ./scripts/fuzz.sh 30
+      - name: Keep any crash
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts

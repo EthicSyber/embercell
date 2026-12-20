@@ -1,0 +1,21 @@
+# cargo-mutants: deliberately break the code in small ways and check that a
+# test fails each time. A mutant that survives is a missing test.
+# Run with scripts/mutants.sh.
+
+# Test infrastructure is not production code: mutating it measures nothing.
+exclude_globs = [
+    "crates/embercell-core/src/fuzz_targets.rs",
+    "crates/embercell-core/src/mock.rs",
+    "crates/embercell/**",
+    "crates/embercell-hvf/**",
+]
+# The library's own tests; the dtc reference checks need an outside tool.
+additional_cargo_test_args = ["--lib"]
+# Some mutants turn a loop infinite; give up on those after 3x the normal time.
+timeout_multiplier = 3.0
+
+# embercell builds registers and syndromes from bit fields that never
+# overlap, where `a | b` and `a ^ b` are the same value. Of 31 such mutants in
+# the 0.0.8 pass, 30 could not change behaviour, so the pattern is skipped
+# rather than read through on every run.
+exclude_re = ['replace \| with \^']

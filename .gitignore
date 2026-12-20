@@ -7,3 +7,6 @@
 *.iso
 *.qcow2
 .DS_Store
+/mutants.out
+/mutants.out.old
+/fuzz/merge-*.log

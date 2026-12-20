@@ -420,6 +420,158 @@ mod tests {
 
     const DATA: u64 = RAM + 0x8000;
 
+    /// Which queue fault a result holds.
+    fn queue_fault(result: Result<impl core::fmt::Debug>) -> QueueFault {
+        match result.as_ref().map_err(|e| e.kind()) {
+            Err(crate::error::ErrorKind::InvalidQueue(f)) => f.clone(),
+            _ => panic!("expected a queue fault, got {result:?}"),
+        }
+    }
+
+    #[test]
+    fn tables_may_end_exactly_at_the_end_of_ram() {
+        let mem = memory();
+        let end = RAM + 64 * GRANULE;
+        let size = 8u64; // tables of 128, 22 and 70 bytes
+        let mut q = Queue::new(8);
+        let mut place = |desc: u64, avail: u64, used: u64| {
+            q.desc_table = desc;
+            q.avail_ring = avail;
+            q.used_ring = used;
+            q.validate(&mem)
+        };
+        let (desc, avail, used) = (RAM, RAM + 0x1000, RAM + 0x2000);
+        assert!(place(desc, avail, used).is_ok());
+        assert!(
+            place(end - 16 * size, avail, used).is_ok(),
+            "descriptors to the last byte"
+        );
+        assert!(place(end - 16 * size + 16, avail, used).is_err());
+        assert!(
+            place(desc, end - (6 + 2 * size), used).is_ok(),
+            "available ring to the last byte"
+        );
+        assert!(place(desc, end - (6 + 2 * size) + 2, used).is_err());
+        assert!(
+            place(desc, avail, end - 72).is_ok(),
+            "used ring with 2 bytes to spare"
+        );
+        assert!(
+            place(desc, avail, end - 68).is_err(),
+            "used ring 2 bytes short"
+        );
+        // Larger queues need proportionally larger tables.
+        let mut q = Queue::new(64);
+        q.desc_table = end - 16 * 32;
+        q.avail_ring = avail;
+        q.used_ring = used;
+        assert!(q.validate(&mem).is_err(), "64 descriptors need 1 KiB");
+    }
+
+    #[test]
+    fn a_queue_that_is_not_ready_gives_nothing() {
+        let mem = memory();
+        let mut driver = TestDriver::new(mem.clone(), 8);
+        let mut queue = driver.queue();
+        driver.add_chain(&[(DATA, 4, false)]);
+        queue.ready = false;
+        assert_eq!(queue.pop(&mem).unwrap(), None);
+        queue.ready = true;
+        assert!(queue.pop(&mem).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_full_ring_of_requests_is_accepted() {
+        let mem = memory();
+        let mut driver = TestDriver::new(mem.clone(), 8);
+        let mut queue = driver.queue();
+        for i in 0..8 {
+            driver.add_chain(&[(DATA + i * 0x10, 4, false)]);
+        }
+        for _ in 0..8 {
+            assert!(queue.pop(&mem).unwrap().is_some());
+        }
+        assert_eq!(queue.pop(&mem).unwrap(), None);
+    }
+
+    #[test]
+    fn chains_are_limited_to_4_gib_in_total() {
+        // One buffer of exactly u32::MAX bytes is not too long; it is
+        // outside RAM.
+        let mem = memory();
+        let mut driver = TestDriver::new(mem.clone(), 8);
+        let mut queue = driver.queue();
+        driver.add_chain(&[(DATA, u32::MAX, false)]);
+        assert!(matches!(
+            queue_fault(queue.pop(&mem)),
+            QueueFault::BufferOutsideRam { .. }
+        ));
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "32 MiB of guest RAM is slow under Miri")]
+    fn chains_of_more_than_4_gib_are_refused() {
+        // 256 descriptors all naming the same 16 MiB + 1 buffer: each one is
+        // inside RAM, but together they claim more than 4 GiB.
+        let mem = Arc::new(GuestMemory::new(&[(GuestAddress(RAM), 32 << 20)]).unwrap());
+        let mut driver = TestDriver::new(mem.clone(), 256);
+        let mut queue = driver.queue();
+        let len = (16 << 20) + 1;
+        for i in 0..256u16 {
+            let flags = if i < 255 { DESC_F_NEXT } else { 0 };
+            driver.write_desc(i, RAM + (8 << 20), len, flags, i + 1);
+        }
+        driver.publish(0);
+        assert_eq!(
+            queue_fault(queue.pop(&mem)),
+            QueueFault::ChainTooLong { head: 0 }
+        );
+    }
+
+    #[test]
+    fn readers_and_writers_track_partial_progress() {
+        let mem = memory();
+        let mut driver = TestDriver::new(mem.clone(), 8);
+        let mut queue = driver.queue();
+        mem.write(GuestAddress(DATA), b"hello").unwrap();
+        mem.write(GuestAddress(DATA + 0x100), b"abc").unwrap();
+        driver.add_chain(&[
+            (DATA, 5, false),
+            (DATA + 0x100, 3, false),
+            (DATA + 0x200, 4, true),
+            (DATA + 0x300, 2, true),
+        ]);
+        let chain = queue.pop(&mem).unwrap().unwrap();
+        let mut reader = ChainReader::new(&mem, &chain);
+        let mut got = Vec::new();
+        let mut piece = [0u8; 2];
+        let mut left = Vec::new();
+        loop {
+            left.push(reader.remaining());
+            let n = reader.read(&mut piece).unwrap();
+            if n == 0 {
+                break;
+            }
+            got.extend_from_slice(&piece[..n]);
+        }
+        assert_eq!(got, b"helloabc");
+        assert_eq!(left, [8, 6, 4, 2, 0]);
+
+        let mut writer = ChainWriter::new(&mem, &chain);
+        assert_eq!(writer.remaining(), 6);
+        writer.write(b"xyz").unwrap();
+        assert_eq!((writer.remaining(), writer.written()), (3, 3));
+        writer.write(b"uvw").unwrap();
+        assert_eq!((writer.remaining(), writer.written()), (0, 6));
+        assert_eq!(
+            &mem.read_le::<4>(GuestAddress(DATA + 0x200)).unwrap(),
+            b"xyzu"
+        );
+        let mut tail = [0u8; 2];
+        mem.read(GuestAddress(DATA + 0x300), &mut tail).unwrap();
+        assert_eq!(&tail, b"vw");
+    }
+
     #[test]
     fn takes_requests_in_order_and_returns_them() {
         let mem = memory();

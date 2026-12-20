@@ -31,12 +31,11 @@ ships with tests, docs and a demo, and counts as done when
 - **0.0.7, hardening the core**: race-free guest memory with Miri;
   structured diagnostics with codes, context, fixes and JSON; no panics in
   library code; the threat model, decision records and error catalogue.
+- **0.0.8, measuring**: coverage reports, a mutation-testing pass with 44
+  tests for what survived, CI on macOS with Miri and short fuzzing, and a
+  committed, minimized fuzz corpus.
 
 ## Next, in order
-
-- **0.0.8, measuring**: a coverage report, a `cargo-mutants` pass with tests
-  for whatever survives, CI jobs for macOS, Miri and short fuzzing, and a
-  minimized fuzz corpus in the repository.
 
 - **0.1, foundation on the Mac**: hand-written Hypervisor.framework bindings,
   the HVF backend, codesigning with the hypervisor entitlement, a real hello

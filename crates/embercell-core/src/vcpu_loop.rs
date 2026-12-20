@@ -229,6 +229,61 @@ mod tests {
     }
 
     #[test]
+    fn stats_count_every_kind_of_access() {
+        let st = |size, reg, write| abort(size, reg, write);
+        let backend = MockBackend::new();
+        backend.script(
+            0,
+            vec![
+                MockStep::SetReg {
+                    reg: Reg::Pc,
+                    value: RAM,
+                },
+                write(CONSOLE, 1, u64::from(b'a')), // routed write
+                write(CONSOLE, 1, u64::from(b'b')),
+                read(CONSOLE, 4),              // routed read
+                write(0xdead_0000, 4, 1),      // unmapped write
+                read(0xdead_0000, 4),          // unmapped read
+                raw(st(2, 1, true), CONSOLE),  // raw routed write
+                raw(st(2, 1, false), CONSOLE), // raw routed read
+                raw(st(2, 2, false), CONSOLE),
+                raw(st(2, 3, true), 0xdead_0000), // raw unmapped write
+                MockStep::Exit(VcpuExit::Shutdown),
+            ],
+        );
+        let mut bus = MmioBus::new();
+        bus.insert(
+            CONSOLE,
+            debug_console::SIZE,
+            Arc::new(Mutex::new(DebugConsole::new(Vec::new()))),
+        )
+        .unwrap();
+        let vm = backend.create_vm(memory()).unwrap();
+        let mut vcpu = vm.create_vcpu(0).unwrap();
+        // Counting carries on from earlier runs. Routed and unmapped counts
+        // differ in both paths, so mixing them up shows.
+        let mut stats = LoopStats {
+            exits: 100,
+            mmio_reads: 10,
+            mmio_writes: 20,
+            unmapped: 30,
+        };
+        assert_eq!(
+            run_vcpu(&mut vcpu, &bus, &mut stats).unwrap(),
+            Stop::Shutdown
+        );
+        assert_eq!(
+            stats,
+            LoopStats {
+                exits: 110,
+                mmio_reads: 14,
+                mmio_writes: 25,
+                unmapped: 33
+            }
+        );
+    }
+
+    #[test]
     fn unknown_exits_stop_the_loop() {
         let backend = MockBackend::new();
         let hvc = VcpuExit::Exception(ExceptionInfo {

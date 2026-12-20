@@ -164,7 +164,19 @@ mod tests {
         let (mut d, mut driver, _) = running(Counting(0));
         driver.add_chain(&[(DATA, 0x20000, true)]);
         w(&mut d, reg::QUEUE_NOTIFY, 0);
-        assert_eq!(driver.take_used()[0].1, MAX_PER_REQUEST as u32);
+        assert_eq!(driver.take_used()[0].1, 64 * 1024, "64 KiB per request");
+    }
+
+    #[test]
+    fn identifies_as_an_entropy_device() {
+        let (mut d, _, _) = running(Counting(0));
+        let mut id = [0u8; 4];
+        d.read(reg::DEVICE_ID, &mut id);
+        assert_eq!(
+            u32::from_le_bytes(id),
+            4,
+            "virtio device ID 4: entropy source"
+        );
     }
 
     #[test]

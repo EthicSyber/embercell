@@ -162,6 +162,41 @@ mod tests {
     }
 
     #[test]
+    fn devices_inserted_in_any_order_are_found() {
+        struct Tag(u8);
+        impl MmioDevice for Tag {
+            fn name(&self) -> &'static str {
+                "tag"
+            }
+            fn read(&mut self, _offset: u64, data: &mut [u8]) {
+                data.fill(self.0);
+            }
+            fn write(&mut self, _offset: u64, _data: &[u8]) {}
+        }
+        let mut bus = MmioBus::new();
+        for (i, base) in [0x3000u64, 0x1000, 0x5000, 0x2000, 0x4000]
+            .into_iter()
+            .enumerate()
+        {
+            bus.insert(base, 0x1000, Arc::new(Mutex::new(Tag(i as u8 + 1))))
+                .unwrap();
+        }
+        for (base, tag) in [
+            (0x1000u64, 2u8),
+            (0x2000, 4),
+            (0x3000, 1),
+            (0x4000, 5),
+            (0x5000, 3),
+        ] {
+            for addr in [base, base + 0xfff] {
+                let mut b = [0u8; 1];
+                assert_eq!(bus.read(addr, &mut b).unwrap(), Routed::Device);
+                assert_eq!(b[0], tag, "device at {addr:#x}");
+            }
+        }
+    }
+
+    #[test]
     fn routes_by_offset() {
         let (bus, probe) = bus_with_probe();
         let mut data = [0u8; 4];

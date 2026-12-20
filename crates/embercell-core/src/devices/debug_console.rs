@@ -50,3 +50,48 @@ impl<W: Write + Send> MmioDevice for DebugConsole<W> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Lines {
+        bytes: Vec<u8>,
+        flushes: usize,
+    }
+
+    impl Write for Lines {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.bytes.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.flushes += 1;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn writes_low_bytes_and_flushes_per_line() {
+        let mut c = DebugConsole::new(Lines::default());
+        assert_eq!(c.name(), "debug-console");
+        c.write(DATA, &0x0a68u16.to_le_bytes()); // only the low byte, 'h'
+        c.write(DATA, b"i\n");
+        c.write(DATA, b"!");
+        c.write(4, b"x"); // not the data register
+        c.write(DATA, &[]);
+        assert_eq!(c.sink().bytes, b"hi!");
+        assert_eq!(c.sink().flushes, 0, "no newline was the first byte yet");
+        c.write(DATA, b"\n");
+        assert_eq!(c.sink().flushes, 1);
+    }
+
+    #[test]
+    fn reads_are_zero() {
+        let mut c = DebugConsole::new(Vec::new());
+        let mut buf = [0xffu8; 8];
+        c.read(DATA, &mut buf);
+        assert_eq!(buf, [0; 8]);
+    }
+}

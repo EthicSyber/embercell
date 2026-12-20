@@ -447,6 +447,8 @@ mod tests {
         assert_eq!(decode(0x1e00_0000), Exception::FpAccess);
         assert_eq!(decode(0x0600_0000), Exception::Wait(WaitKind::Wfi));
         assert_eq!(decode(0x0600_0001), Exception::Wait(WaitKind::Wfe));
+        assert_eq!(decode(0x0600_0002), Exception::Wait(WaitKind::Wfit));
+        assert_eq!(decode(0x0600_0003), Exception::Wait(WaitKind::Wfet));
         assert_eq!(
             decode(0x8a00_0000),
             Exception::Other {

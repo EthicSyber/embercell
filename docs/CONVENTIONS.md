@@ -71,9 +71,25 @@ separate, small helper.
 - Tests sit next to the code (`#[cfg(test)] mod tests`). Randomized tests use
   the in-house seeded `Rng`, so a failure can be replayed.
 
+## Measuring tests
+
+Passing tests show only that the tests pass. Two tools show whether they
+would catch a bug:
+
+- **Coverage** (`scripts/coverage.sh`): a line no test reaches is either
+  missing a test or should not exist. Run it after a version's code is in.
+- **Mutation testing** (`scripts/mutants.sh`): every surviving mutant is
+  read, against the known list in [TESTING.md](TESTING.md). Each gets a test that kills it, or is noted as not worth one
+  because it cannot change behaviour a caller sees (a `Drop` that only
+  frees memory, say). A new module is not done while it has untriaged
+  survivors; `scripts/mutants.sh -f <file>` checks one file quickly.
+- **Fuzz findings** become a test that replays the input
+  (`past_fuzzer_findings_stay_fixed`), and the corpus that reached them is
+  merged into `fuzz/seeds/` and committed.
+
 ## Versions
 
 Each version is about five pieces agreed at its start, with tests, docs and a
 demo. It is done when `scripts/test_all.sh` passes on the Mac. CI runs the
-same script minus real guest boots, because hosted macOS runners cannot use
-Hypervisor.framework.
+same script on Linux and macOS, Miri and a short fuzzing pass, but no real
+guest boots, because hosted macOS runners cannot use Hypervisor.framework.

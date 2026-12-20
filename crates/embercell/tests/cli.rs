@@ -57,6 +57,32 @@ fn missing_files_say_which_and_how_to_fix() {
 }
 
 #[test]
+fn embercell_backtrace_adds_the_location_and_a_backtrace() {
+    let run = |value: Option<&str>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_embercell"));
+        cmd.args(["inspect-kernel", "/no/such/Image"])
+            .env("NO_COLOR", "1");
+        match value {
+            Some(v) => cmd.env("EMBERCELL_BACKTRACE", v),
+            None => cmd.env_remove("EMBERCELL_BACKTRACE"),
+        };
+        stderr(&cmd.output().expect("run embercell"))
+    };
+    for off in [None, Some("0")] {
+        let report = run(off);
+        assert!(
+            !report.contains("backtrace:") && !report.contains("= at:"),
+            "{report}"
+        );
+    }
+    let report = run(Some("1"));
+    assert!(
+        report.contains("= at: ") && report.contains("backtrace:"),
+        "{report}"
+    );
+}
+
+#[test]
 fn json_errors_are_one_object_per_line() {
     let out = embercell(&["--error-format=json", "inspect-kernel", "/no/such/Image"]);
     assert_eq!(out.status.code(), Some(1));

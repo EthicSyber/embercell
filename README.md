@@ -9,7 +9,7 @@ through Apple's Hypervisor.framework, later on Linux through KVM, with every
 device written by hand and fuzzed every step of the way. The sibling of
 brightkiln, EthicSyber's graphics and media library.
 
-Status: **groundwork** (0.0.7). The OS-independent core, the backend
+Status: **groundwork** (0.0.8). The OS-independent core, the backend
 interface, a scripted mock backend, the ARM64 exception decoder, the
 device-tree writer and reader, the PL011 serial port, the kernel image
 loader, virtqueues, the virtio-mmio transport and the virtio entropy device
@@ -38,8 +38,27 @@ scripts/fuzz.sh             # every target, 60 seconds each
 scripts/fuzz.sh 3600 vcpu_loop   # one target for an hour
 ```
 
+`fuzz/seeds/` holds the committed corpus: every target starts from it, and
+a stable-Rust test replays all of it on every run. `scripts/fuzz-corpus.sh`
+folds what a campaign learned into it, minimized.
+
 `brew install dtc` lets the tests check the device-tree code against the
 reference compiler; without it those checks are skipped.
+
+## Measuring the tests
+
+```sh
+scripts/coverage.sh    # which lines the tests reach (rustup component add llvm-tools)
+scripts/mutants.sh     # whether the tests notice the code breaking (cargo install cargo-mutants)
+```
+
+How the tests are layered and which surviving mutants are known and
+harmless: [docs/TESTING.md](docs/TESTING.md). Coverage writes
+`target/coverage/html/index.html`. Mutation testing changes
+the core in about a thousand small ways and runs the tests against each; a
+change no test notices is listed in `mutants.out/missed.txt` and is a
+missing test. CI runs the test script on Linux and macOS, Miri over the
+core, and 30 seconds of fuzzing per target on every push.
 
 ## Layout
 

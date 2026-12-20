@@ -298,6 +298,155 @@ mod tests {
     use crate::irq::RecordingIrq;
     use crate::testutil::Rng;
 
+    /// A sink that counts flushes, to check output is flushed per line.
+    #[derive(Default)]
+    struct Lines {
+        bytes: Vec<u8>,
+        flushes: usize,
+    }
+
+    impl Write for Lines {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.bytes.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.flushes += 1;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn register_bits_match_the_manual() {
+        // PL011 Technical Reference Manual, r1p5, section 3.3.
+        assert_eq!(
+            [flag::BUSY, flag::RXFE, flag::TXFF, flag::RXFF, flag::TXFE],
+            [0x08, 0x10, 0x20, 0x40, 0x80]
+        );
+        assert_eq!(
+            [int::RX, int::TX, int::RT, int::OE],
+            [0x10, 0x20, 0x40, 0x400]
+        );
+    }
+
+    #[test]
+    fn registers_keep_exactly_their_implemented_bits() {
+        let (mut u, _) = uart();
+        let registers = [
+            (reg::ILPR, 0xff),
+            (reg::IBRD, 0xffff),
+            (reg::FBRD, 0x3f),
+            (reg::LCR_H, 0xff),
+            (reg::CR, 0xffff),
+            (reg::IFLS, 0x3f),
+            (reg::IMSC, 0x7ff),
+            (reg::DMACR, 0x7),
+        ];
+        for (offset, mask) in registers {
+            write32(&mut u, offset, u32::MAX);
+            assert_eq!(
+                read32(&mut u, offset),
+                mask,
+                "register {offset:#x} after all ones"
+            );
+            write32(&mut u, offset, 0x5a5a_5a5a);
+            assert_eq!(
+                read32(&mut u, offset),
+                0x5a5a_5a5a & mask,
+                "register {offset:#x}"
+            );
+            write32(&mut u, offset, 0);
+            assert_eq!(read32(&mut u, offset), 0, "register {offset:#x} after zero");
+        }
+        // Writing one register leaves the others alone.
+        write32(&mut u, reg::IBRD, 0x1234);
+        write32(&mut u, reg::FBRD, 0x15);
+        assert_eq!(
+            (read32(&mut u, reg::IBRD), read32(&mut u, reg::FBRD)),
+            (0x1234, 0x15)
+        );
+    }
+
+    #[test]
+    fn flags_report_the_receive_fifo_exactly() {
+        let (mut u, _) = uart();
+        assert_eq!(
+            read32(&mut u, reg::FR),
+            0x90,
+            "transmit empty, receive empty"
+        );
+        write32(&mut u, reg::LCR_H, LCR_H_FEN);
+        u.push_input(b"x");
+        assert_eq!(
+            read32(&mut u, reg::FR),
+            0x80,
+            "transmit empty, a byte waiting"
+        );
+        u.push_input(&[b'y'; 15]);
+        assert_eq!(read32(&mut u, reg::FR), 0xc0, "receive FIFO full");
+    }
+
+    #[test]
+    fn input_that_fits_exactly_is_not_an_overrun() {
+        let (mut u, _) = uart();
+        assert_eq!(u.push_input(b"1"), 1, "FIFO off: one byte fits");
+        assert_eq!(read32(&mut u, reg::RSR_ECR), 0);
+        read32(&mut u, reg::DR);
+        write32(&mut u, reg::LCR_H, LCR_H_FEN);
+        assert_eq!(u.push_input(&[b'a'; 16]), 16);
+        assert_eq!(read32(&mut u, reg::RSR_ECR), 0, "no overrun flagged");
+        assert_eq!(read32(&mut u, reg::RIS) & int::OE, 0);
+        assert_eq!(u.push_input(b"b"), 0);
+        assert_eq!(read32(&mut u, reg::RSR_ECR), 0x8, "overrun is bit 3");
+    }
+
+    #[test]
+    fn changing_the_line_settings_keeps_the_fifo_contents() {
+        let (mut u, _) = uart();
+        write32(&mut u, reg::LCR_H, LCR_H_FEN);
+        u.push_input(b"hello");
+        write32(&mut u, reg::LCR_H, LCR_H_FEN | 0x60); // 8 bits, FIFO still on
+        let mut got = Vec::new();
+        while read32(&mut u, reg::FR) & flag::RXFE == 0 {
+            got.push(read32(&mut u, reg::DR) as u8);
+        }
+        assert_eq!(got, b"hello");
+    }
+
+    #[test]
+    fn waiting_input_keeps_the_receive_interrupt_up() {
+        let (mut u, irq) = uart();
+        write32(&mut u, reg::IMSC, int::RX);
+        u.push_input(b"k");
+        assert!(irq.is_high());
+        write32(&mut u, reg::ICR, int::ALL); // the driver clears everything
+        assert_eq!(read32(&mut u, reg::RIS), int::RX, "the byte is still there");
+        assert!(irq.is_high());
+        read32(&mut u, reg::DR);
+        assert_eq!(read32(&mut u, reg::RIS), 0);
+        assert!(!irq.is_high());
+    }
+
+    #[test]
+    fn output_is_flushed_once_per_line() {
+        let mut u = Pl011::new(Lines::default(), Arc::new(crate::irq::NoIrq));
+        for &b in b"ab\ncd" {
+            u.write(reg::DR, &[b]);
+        }
+        assert_eq!(u.sink.bytes, b"ab\ncd");
+        assert_eq!(u.sink.flushes, 1);
+    }
+
+    #[test]
+    fn misaligned_or_oversized_accesses_do_nothing() {
+        let (mut u, _) = uart();
+        assert_eq!(u.name(), "pl011");
+        u.write(reg::DR + 1, b"x");
+        u.write(reg::DR, &[b'y'; 8]);
+        u.write(reg::DR, &[]);
+        assert!(u.sink.is_empty());
+    }
+
     fn uart() -> (Pl011<Vec<u8>>, Arc<RecordingIrq>) {
         let irq = Arc::new(RecordingIrq::new());
         (Pl011::new(Vec::new(), irq.clone()), irq)
@@ -373,7 +522,7 @@ mod tests {
         let (mut u, _) = uart();
         // FIFO off (reset state): room for one byte.
         assert_eq!(u.push_input(b"ab"), 1);
-        assert_eq!(read32(&mut u, reg::RSR_ECR), RSR_OE);
+        assert_eq!(read32(&mut u, reg::RSR_ECR), 0x8, "overrun is bit 3");
         assert_eq!(read32(&mut u, reg::RIS) & int::OE, int::OE);
         assert_eq!(read32(&mut u, reg::FR) & flag::RXFF, flag::RXFF);
         write32(&mut u, reg::RSR_ECR, 0);

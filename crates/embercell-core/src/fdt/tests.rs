@@ -121,6 +121,210 @@ fn prints_device_tree_source() {
     assert_eq!(tree.to_string(), expected);
 }
 
+#[test]
+fn property_accessors_read_the_right_widths() {
+    let p = |bytes: &[u8]| Property::new("p", bytes.to_vec());
+    assert_eq!(p(&[0, 0, 1, 2]).as_u32(), Some(0x102));
+    assert_eq!(p(&[0, 0, 1]).as_u32(), None);
+    assert_eq!(p(&[0, 0, 0, 1, 0, 0, 0, 2]).as_u64(), Some(0x1_0000_0002));
+    assert_eq!(p(&[0, 0, 0, 1]).as_u64(), None);
+    assert_eq!(p(&[0, 0, 0, 1, 0, 0, 0, 2]).as_cells(), Some(vec![1, 2]));
+    assert_eq!(p(b"a\0bc\0").as_strings(), Some(vec!["a", "bc"]));
+    assert_eq!(p(b"no terminator").as_strings(), None);
+}
+
+#[test]
+fn names_may_be_31_characters_and_no_more() {
+    let mut w = FdtWriter::new();
+    let _root = w.begin_node("").unwrap();
+    w.property(&"p".repeat(31), &[]).unwrap();
+    assert!(w.property(&"q".repeat(32), &[]).is_err());
+    let at31 = format!("n@{}", "1".repeat(31));
+    let at32 = format!("m@{}", "1".repeat(32));
+    assert!(w.begin_node(&at31).is_ok(), "a 31-character unit address");
+    assert!(w.begin_node(&at32).is_err(), "a 32-character unit address");
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "megabytes of blob are slow under Miri")]
+fn blobs_may_be_up_to_2_mib() {
+    let tree_with = |len: usize| {
+        let mut root = Node::new("");
+        root.properties.push(Property::new("big", vec![0x5a; len]));
+        DeviceTree {
+            root,
+            ..DeviceTree::default()
+        }
+    };
+    let big = tree_with(1536 * 1024);
+    let blob = big.to_blob().unwrap();
+    assert_eq!(DeviceTree::parse(&blob).unwrap(), big);
+    assert_eq!(
+        err(tree_with(2 * 1024 * 1024).to_blob()),
+        "blob larger than 2 MiB"
+    );
+}
+
+#[test]
+fn a_blob_of_exactly_2_mib_is_the_largest() {
+    // Header 40, reservation terminator 16, root 8, property 12 + value,
+    // END_NODE 4, END 4, the string "big\0" 4: 88 bytes around the value.
+    let tree_with = |len: usize| {
+        let mut root = Node::new("");
+        root.properties.push(Property::new("big", vec![0; len]));
+        DeviceTree {
+            root,
+            ..DeviceTree::default()
+        }
+    };
+    let blob = tree_with(MAX_SIZE - 88).to_blob().unwrap();
+    assert_eq!(blob.len(), MAX_SIZE);
+    assert_eq!(DeviceTree::parse(&blob).unwrap(), tree_with(MAX_SIZE - 88));
+    assert_eq!(
+        err(tree_with(MAX_SIZE - 84).to_blob()),
+        "blob larger than 2 MiB"
+    );
+}
+
+#[test]
+fn writer_helpers_encode_big_endian_cells() {
+    let mut w = FdtWriter::new();
+    let root = w.begin_node("").unwrap();
+    w.property_empty("e").unwrap();
+    w.property_u32("a", 0x0102_0304).unwrap();
+    w.property_u64("b", 0x0102_0304_0506_0708).unwrap();
+    w.property_cells("c", &[1, 2]).unwrap();
+    w.property_u64_cells("d", &[3, 0x4_0000_0005]).unwrap();
+    w.end_node(root).unwrap();
+    let tree = DeviceTree::parse(&w.finish().unwrap()).unwrap();
+    let value = |n: &str| tree.root.property(n).unwrap().value.clone();
+    assert_eq!(value("e"), b"");
+    assert_eq!(value("a"), [1, 2, 3, 4]);
+    assert_eq!(value("b"), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(value("c"), [0, 0, 0, 1, 0, 0, 0, 2]);
+    assert_eq!(value("d"), [0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5]);
+}
+
+#[test]
+fn reader_accepts_every_version_it_claims() {
+    let good = virt_tree().to_blob().unwrap();
+    let with = |i: usize, v: u32| {
+        let mut b = good.clone();
+        b[i * 4..i * 4 + 4].copy_from_slice(&v.to_be_bytes());
+        b
+    };
+    assert_eq!(
+        DeviceTree::parse(&with(5, 16)).unwrap(),
+        virt_tree(),
+        "version 16"
+    );
+    assert_eq!(
+        DeviceTree::parse(&with(6, 17)).unwrap(),
+        virt_tree(),
+        "last compatible 17"
+    );
+    assert_eq!(err(DeviceTree::parse(&with(6, 18))), "unsupported version");
+    // A header alone is not "shorter than the header".
+    assert_ne!(
+        err(DeviceTree::parse(&good[..40])),
+        "shorter than the header"
+    );
+}
+
+#[test]
+fn reservations_at_address_zero_are_kept() {
+    let mut tree = virt_tree();
+    tree.reservations.insert(
+        0,
+        Reservation {
+            address: 0,
+            size: 0x2000,
+        },
+    );
+    let blob = tree.to_blob().unwrap();
+    assert_eq!(DeviceTree::parse(&blob).unwrap(), tree);
+}
+
+#[test]
+fn reader_skips_nop_tokens() {
+    // Splice a NOP after the root's BEGIN_NODE and name, then fix the
+    // header's sizes and offsets.
+    let good = virt_tree().to_blob().unwrap();
+    let word = |b: &[u8], i: usize| u32::from_be_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());
+    let off_struct = word(&good, 2) as usize;
+    let mut blob = good[..off_struct + 8].to_vec();
+    blob.extend_from_slice(&4u32.to_be_bytes()); // FDT_NOP
+    blob.extend_from_slice(&good[off_struct + 8..]);
+    for (i, grow) in [(1, 4), (3, 4), (9, 4)] {
+        let v = word(&blob, i) + grow;
+        blob[i * 4..i * 4 + 4].copy_from_slice(&v.to_be_bytes());
+    }
+    assert_eq!(DeviceTree::parse(&blob).unwrap(), virt_tree());
+}
+
+#[test]
+fn source_shows_strings_only_when_they_are_strings() {
+    let shown = |value: &[u8]| {
+        let mut root = Node::new("");
+        root.properties.push(Property::new("v", value.to_vec()));
+        DeviceTree {
+            root,
+            ..DeviceTree::default()
+        }
+        .to_string()
+    };
+    assert!(shown(b"ok\0").contains("v = \"ok\";"));
+    assert!(shown(b"a\0b\0").contains("v = \"a\", \"b\";"));
+    // Everything below is not a clean list of printable strings.
+    assert!(shown(b"\0").contains("v = [00];"), "one empty string");
+    assert!(
+        shown(b"a\0\0").contains("v = [61 00 00];"),
+        "an empty string in the list"
+    );
+    assert!(shown(b"x\"y\0").contains("v = <0x78227900>;"), "a quote");
+    assert!(
+        shown(b"x\\y\0").contains("v = <0x785c7900>;"),
+        "a backslash"
+    );
+    assert!(
+        shown(b"\x01ab\0").contains("v = <0x1616200>;"),
+        "a control character"
+    );
+    assert!(shown(b"abc").contains("v = [61 62 63];"), "no terminator");
+}
+
+#[test]
+fn source_output_stops_at_the_depth_limit() {
+    fn chain(n: usize) -> Node {
+        let mut node = Node::new("n");
+        for _ in 1..n {
+            node = Node {
+                name: "n".into(),
+                properties: vec![],
+                children: vec![node],
+            };
+        }
+        node
+    }
+    let tree = |nodes: usize| DeviceTree {
+        root: Node {
+            name: String::new(),
+            properties: vec![],
+            children: vec![chain(nodes - 1)],
+        },
+        ..DeviceTree::default()
+    };
+    assert!(!tree(MAX_DEPTH).to_string().contains("omitted"));
+    let deep = tree(MAX_DEPTH + 1).to_string();
+    assert_eq!(
+        deep.matches(" {").count(),
+        MAX_DEPTH,
+        "{} levels printed",
+        MAX_DEPTH
+    );
+    assert!(deep.contains("/* deeper nodes omitted */"));
+}
+
 // ---------------------------------------------------------------------------
 // Random trees
 

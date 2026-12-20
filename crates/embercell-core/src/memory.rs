@@ -395,6 +395,27 @@ mod tests {
     }
 
     #[test]
+    fn limits_and_address_arithmetic() {
+        assert_eq!(MAX_REGION, 64 << 30, "64 GiB per region");
+        assert_eq!(GRANULE, 16 << 10, "16 KiB, the Apple Silicon page size");
+        assert_eq!(
+            GuestAddress(0x1000).checked_add(0x10),
+            Some(GuestAddress(0x1010))
+        );
+        assert_eq!(GuestAddress(u64::MAX).checked_add(1), None);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "64 MiB is slow to allocate under Miri")]
+    fn large_regions_are_accepted() {
+        let mem = GuestMemory::new(&[(GuestAddress(RAM), 64 << 20)]).unwrap();
+        assert_eq!(mem.size(), 64 << 20);
+        mem.write_u64(GuestAddress(RAM + (64 << 20) - 8), 7)
+            .unwrap();
+        assert_eq!(mem.read_u64(GuestAddress(RAM + (64 << 20) - 8)).unwrap(), 7);
+    }
+
+    #[test]
     fn shared_between_threads() {
         let mem = std::sync::Arc::new(two_regions());
         let writers: Vec<_> = (0..4u64)

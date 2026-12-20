@@ -817,7 +817,13 @@ pub struct Error(Box<Inner>);
 
 fn backtraces_wanted() -> bool {
     static WANTED: OnceLock<bool> = OnceLock::new();
-    *WANTED.get_or_init(|| std::env::var_os("EMBERCELL_BACKTRACE").is_some_and(|v| v != "0"))
+    *WANTED.get_or_init(|| backtrace_setting(std::env::var_os("EMBERCELL_BACKTRACE")))
+}
+
+/// Whether a value of `EMBERCELL_BACKTRACE` asks for backtraces: any value
+/// but `0`, as with `RUST_BACKTRACE`.
+fn backtrace_setting(value: Option<std::ffi::OsString>) -> bool {
+    value.is_some_and(|v| v != "0")
 }
 
 impl Error {
@@ -1261,6 +1267,100 @@ mod tests {
             assert!(err.report(false).contains(err.code()));
             assert!(err.to_json().contains(err.code()));
         }
+    }
+
+    #[test]
+    fn details_carry_the_exact_values() {
+        use ErrorKind::*;
+        let d = |k: ErrorKind| k.detail().unwrap_or_default();
+        assert_eq!(
+            d(KernelTooBig {
+                size: (64 << 20) + 1,
+                ram_size: 32 << 20
+            }),
+            "the kernel needs 65 MiB from a 2 MiB boundary; the VM has 32 MiB",
+            "sizes round up to whole MiB"
+        );
+        assert_eq!(d(OutOfHostMemory { len: 3 << 20 }), "3 MiB requested");
+        assert_eq!(
+            d(OutOfBounds {
+                addr: 0x1000,
+                len: 8
+            }),
+            "8 bytes at 0x1000"
+        );
+        assert_eq!(
+            d(Unaligned {
+                value: 0x4001,
+                align: 0x4000
+            }),
+            "0x4001 is not a multiple of 0x4000"
+        );
+        assert_eq!(
+            d(KernelSizeMismatch {
+                image_size: 0x10,
+                file_len: 0x20
+            }),
+            "image_size is 0x10 but the file is 0x20 bytes"
+        );
+        assert_eq!(
+            d(Backend {
+                op: "hv_vm_create",
+                code: 0xfae94001
+            }),
+            "hv_vm_create returned 0xfae94001"
+        );
+        assert_eq!(ErrorKind::EntropyUnavailable.detail(), None);
+    }
+
+    #[test]
+    fn guest_faults_are_yellow_and_errors_red() {
+        let guest = Error::new(ErrorKind::InvalidQueue(QueueFault::ChainTooLong {
+            head: 1,
+        }));
+        assert!(
+            guest
+                .report(true)
+                .starts_with("\x1b[1;33mguest fault[E0401]:\x1b[0m")
+        );
+        let user = Error::new(ErrorKind::KernelGzip);
+        assert!(
+            user.report(true)
+                .starts_with("\x1b[1;31merror[E0301]:\x1b[0m")
+        );
+        assert!(
+            !user.report(false).contains('\x1b'),
+            "no colour unless asked"
+        );
+    }
+
+    #[test]
+    fn debug_shows_the_whole_report() {
+        let err = Error::new(ErrorKind::KernelZboot).with_context("loading x");
+        assert_eq!(format!("{err:?}"), err.report(false));
+    }
+
+    #[test]
+    fn backtraces_are_asked_for_with_anything_but_zero() {
+        let setting = |v: Option<&str>| backtrace_setting(v.map(Into::into));
+        assert!(!setting(None));
+        assert!(!setting(Some("0")));
+        assert!(setting(Some("1")));
+        assert!(setting(Some("full")));
+        assert!(setting(Some("")), "set but empty still asks");
+    }
+
+    #[test]
+    fn no_backtrace_or_location_unless_asked() {
+        if std::env::var_os("EMBERCELL_BACKTRACE").is_some() {
+            return; // the switch is tested from the command line in cli.rs
+        }
+        assert!(!backtraces_wanted());
+        let report = Error::new(ErrorKind::KernelGzip).report(false);
+        assert!(
+            !report.contains("backtrace") && !report.contains("= at:"),
+            "{report}"
+        );
     }
 
     #[test]

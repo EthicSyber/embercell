@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.0.8, measuring (2026-12-20)
+
+- **Mutation testing.** `scripts/mutants.sh` runs `cargo-mutants` over the
+  core with settings in `.cargo/mutants.toml`. The first pass caught 832 of
+  1,063 mutants and missed 171. 44 new tests close the gaps it found:
+  virtqueue tables at their exact size limits, the 4 GiB chain limit,
+  partial reads and writes through a chain, PL011 registers read back bit
+  for bit, interrupt and FIFO edge cases, device-tree helpers byte for byte,
+  the 2 MiB blob limit at exactly 2 MiB, versions 16 and 17, NOP tokens,
+  reservations at address 0, kernel header flags and high halves, virtio
+  activation happening once and only at DRIVER_OK, and the vCPU loop's
+  counters. Nine survivors remain, each explained in `docs/TESTING.md`.
+- **Coverage.** `scripts/coverage.sh` measures which lines the tests reach
+  with LLVM's own tools on stable Rust, as a summary and an HTML report.
+- **Committed fuzz corpus.** `fuzz/seeds/<target>/` is read by every fuzz
+  run; `scripts/fuzz-corpus.sh` merges a campaign's findings into it,
+  minimized; a stable-Rust test replays all of it on every test run.
+- **CI** runs the test script on macOS as well as x86-64 and ARM64 Linux,
+  Miri over the core, and 30 seconds of fuzzing per target, keeping any
+  crash as an artifact.
+- `EMBERCELL_BACKTRACE` parsing is a tested function, and the switch is
+  tested from the command line.
+- Fixed Cargo's warning about the unused `repository` field: every crate now
+  inherits it.
+- `docs/TESTING.md`: the test layers, the mutation baseline, coverage and
+  the fuzzing workflow.
+
 ## 0.0.7, hardening the core (2026-12-20)
 
 - **Race-free guest memory.** Every byte of guest RAM is read and written

@@ -228,6 +228,29 @@ mod tests {
     }
 
     #[test]
+    fn reads_every_flag_and_the_high_halves() {
+        let parse =
+            |flags| ImageHeader::parse(&header(0x1_0008_0000, 0x2_0000_1000, flags)).unwrap();
+        let h = parse(0);
+        assert_eq!(
+            (h.text_offset, h.image_size),
+            (0x1_0008_0000, 0x2_0000_1000)
+        );
+        assert!(!h.big_endian && !h.place_anywhere && h.efi_stub);
+        assert_eq!(h.page_size, PageSize::Unspecified);
+        assert_eq!(parse(1 << 1).page_size, PageSize::K4);
+        assert_eq!(parse(2 << 1).page_size, PageSize::K16);
+        assert_eq!(parse(3 << 1).page_size, PageSize::K64);
+        assert!(parse(1).big_endian);
+        assert!(parse(1 << 3).place_anywhere);
+        assert!(
+            !parse(!(1u64 << 3)).place_anywhere,
+            "only bit 3 means place anywhere"
+        );
+        assert!(!parse(!1u64).big_endian, "only bit 0 means big-endian");
+    }
+
+    #[test]
     fn explains_compressed_kernels() {
         let kind = |r: Result<ImageHeader>| r.unwrap_err().kind().clone();
         let gz = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0];

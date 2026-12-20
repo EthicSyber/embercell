@@ -385,11 +385,48 @@ mod tests {
     use crate::virtio::queue::{AVAIL_F_NO_INTERRUPT, ChainReader, ChainWriter};
     use crate::virtio::test_driver::{RAM, TestDriver};
 
+    /// A device that keeps every default the trait gives.
+    struct Bare;
+
+    impl VirtioDevice for Bare {
+        fn device_type(&self) -> u32 {
+            0x7e58
+        }
+        fn queue_max_sizes(&self) -> &[u16] {
+            &[8]
+        }
+        fn process_queue(&mut self, _: usize, _: &mut Queue, _: &GuestMemory) -> Result<bool> {
+            Ok(false)
+        }
+    }
+
+    #[test]
+    fn defaults_offer_only_version_1_and_an_empty_config() {
+        let mem = Arc::new(GuestMemory::new(&[(GuestAddress(RAM), GRANULE)]).unwrap());
+        let mut dev = VirtioMmio::new(Bare, mem, Arc::new(crate::irq::NoIrq));
+        let read = |dev: &mut VirtioMmio<Bare>, offset| {
+            let mut b = [0xffu8; 4];
+            dev.read(offset, &mut b);
+            u32::from_le_bytes(b)
+        };
+        dev.write(reg::DEVICE_FEATURES_SEL, &0u32.to_le_bytes());
+        assert_eq!(read(&mut dev, reg::DEVICE_FEATURES), 0);
+        dev.write(reg::DEVICE_FEATURES_SEL, &1u32.to_le_bytes());
+        assert_eq!(
+            read(&mut dev, reg::DEVICE_FEATURES),
+            1,
+            "VERSION_1 is bit 32"
+        );
+        assert_eq!(read(&mut dev, reg::CONFIG), 0);
+        assert_eq!(read(&mut dev, reg::CONFIG + 0x20), 0);
+    }
+
     /// A test device with one queue: it reads each request's bytes and
     /// writes them back upper-cased. Offers feature bit 0.
     #[derive(Default)]
     struct Shout {
         activated_with: Option<u64>,
+        activations: u32,
         resets: u32,
         config: [u8; 8],
     }
@@ -419,6 +456,7 @@ mod tests {
         }
         fn activate(&mut self, features: u64) {
             self.activated_with = Some(features);
+            self.activations += 1;
         }
         fn reset(&mut self) {
             self.resets += 1;
@@ -567,6 +605,107 @@ mod tests {
     }
 
     #[test]
+    fn queues_may_live_above_4_gib_and_feature_words_stop_at_two() {
+        let (mut d, _, _) = setup();
+        assert_eq!(d.name(), "virtio-mmio");
+        w(&mut d, reg::STATUS, status::ACKNOWLEDGE | status::DRIVER);
+        // Only words 0 and 1 of the driver features exist.
+        w(&mut d, reg::DRIVER_FEATURES_SEL, 0);
+        w(&mut d, reg::DRIVER_FEATURES, 1);
+        w(&mut d, reg::DRIVER_FEATURES_SEL, 2);
+        w(&mut d, reg::DRIVER_FEATURES, 0xffff_ffff);
+        assert_eq!(d.driver_features, 1);
+        // Each table address is two halves.
+        w(&mut d, reg::QUEUE_SEL, 0);
+        for (low, high) in [
+            (reg::QUEUE_DESC_LOW, reg::QUEUE_DESC_HIGH),
+            (reg::QUEUE_DRIVER_LOW, reg::QUEUE_DRIVER_HIGH),
+            (reg::QUEUE_DEVICE_LOW, reg::QUEUE_DEVICE_HIGH),
+        ] {
+            w(&mut d, low, 0x1000);
+            w(&mut d, high, 0x2);
+        }
+        let q = &d.queues[0];
+        assert_eq!(
+            (q.desc_table, q.avail_ring, q.used_ring),
+            (0x2_0000_1000, 0x2_0000_1000, 0x2_0000_1000)
+        );
+    }
+
+    #[test]
+    fn features_are_judged_the_moment_features_ok_is_written() {
+        let negotiate = |features: u64| {
+            let (mut d, _, _) = setup();
+            w(&mut d, reg::STATUS, status::ACKNOWLEDGE | status::DRIVER);
+            w(&mut d, reg::DRIVER_FEATURES_SEL, 0);
+            w(&mut d, reg::DRIVER_FEATURES, features as u32);
+            w(&mut d, reg::DRIVER_FEATURES_SEL, 1);
+            w(&mut d, reg::DRIVER_FEATURES, (features >> 32) as u32);
+            let asked = status::ACKNOWLEDGE | status::DRIVER | status::FEATURES_OK;
+            w(&mut d, reg::STATUS, asked);
+            r(&mut d, reg::STATUS)
+        };
+        let ok = status::ACKNOWLEDGE | status::DRIVER | status::FEATURES_OK;
+        assert_eq!(negotiate(feature::VERSION_1), ok);
+        assert_eq!(negotiate(1 | feature::VERSION_1), ok);
+        assert_eq!(negotiate(1), ok & !status::FEATURES_OK, "no VERSION_1");
+        assert_eq!(
+            negotiate(feature::VERSION_1 | 1 << 40),
+            ok & !status::FEATURES_OK,
+            "a feature not offered"
+        );
+    }
+
+    #[test]
+    fn the_device_starts_exactly_once_at_driver_ok() {
+        let (mut d, _, mem) = setup();
+        let mut driver = TestDriver::new(mem, 8);
+        let st = linux_setup(&mut d, &driver, 1 | feature::VERSION_1);
+        assert_eq!(d.device().activations, 1);
+        assert_eq!(d.device().activated_with, Some(1 | feature::VERSION_1));
+        // Writing the status again (drivers do) does not restart it.
+        w(&mut d, reg::STATUS, st);
+        w(&mut d, reg::STATUS, st | status::ACKNOWLEDGE);
+        assert_eq!(d.device().activations, 1);
+        driver.add_chain(&[(DATA, 1, false), (DATA + 0x100, 1, true)]);
+        w(&mut d, reg::QUEUE_NOTIFY, 0);
+        assert_eq!(driver.take_used().len(), 1);
+    }
+
+    #[test]
+    fn queues_wait_for_driver_ok() {
+        // Everything set up, a request waiting, but DRIVER_OK not yet set:
+        // a notification must not be processed, and the device not started.
+        let (mut d, _, mem) = setup();
+        let mut driver = TestDriver::new(mem, 8);
+        let features = 1 | feature::VERSION_1;
+        w(&mut d, reg::STATUS, status::ACKNOWLEDGE | status::DRIVER);
+        w(&mut d, reg::DRIVER_FEATURES_SEL, 0);
+        w(&mut d, reg::DRIVER_FEATURES, features as u32);
+        w(&mut d, reg::DRIVER_FEATURES_SEL, 1);
+        w(&mut d, reg::DRIVER_FEATURES, (features >> 32) as u32);
+        let st = status::ACKNOWLEDGE | status::DRIVER | status::FEATURES_OK;
+        w(&mut d, reg::STATUS, st);
+        w(&mut d, reg::QUEUE_SEL, 0);
+        w(&mut d, reg::QUEUE_NUM, u32::from(driver.size));
+        w(&mut d, reg::QUEUE_DESC_LOW, driver.desc as u32);
+        w(&mut d, reg::QUEUE_DESC_HIGH, (driver.desc >> 32) as u32);
+        w(&mut d, reg::QUEUE_DRIVER_LOW, driver.avail as u32);
+        w(&mut d, reg::QUEUE_DRIVER_HIGH, (driver.avail >> 32) as u32);
+        w(&mut d, reg::QUEUE_DEVICE_LOW, driver.used as u32);
+        w(&mut d, reg::QUEUE_DEVICE_HIGH, (driver.used >> 32) as u32);
+        w(&mut d, reg::QUEUE_READY, 1);
+        assert_eq!(d.device().activations, 0, "not started before DRIVER_OK");
+        driver.add_chain(&[(DATA, 1, false), (DATA + 0x100, 1, true)]);
+        w(&mut d, reg::QUEUE_NOTIFY, 0);
+        assert!(driver.take_used().is_empty());
+        w(&mut d, reg::STATUS, st | status::DRIVER_OK);
+        assert_eq!(d.device().activations, 1);
+        w(&mut d, reg::QUEUE_NOTIFY, 0);
+        assert_eq!(driver.take_used().len(), 1);
+    }
+
+    #[test]
     fn ignores_what_the_rules_forbid() {
         let (mut d, irq, mem) = setup();
         let mut driver = TestDriver::new(mem.clone(), 8);
@@ -625,6 +764,8 @@ mod tests {
     #[test]
     fn a_broken_ring_needs_a_reset() {
         let (mut d, irq, mem) = setup();
+        assert_eq!(d.faults(), 0);
+        assert!(d.last_fault().is_none());
         let mut driver = TestDriver::new(mem.clone(), 8);
         linux_setup(&mut d, &driver, 1 | feature::VERSION_1);
         let generation = r(&mut d, reg::CONFIG_GENERATION);
