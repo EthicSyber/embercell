@@ -16,11 +16,12 @@ ships with tests, docs and a demo, and counts as done when
   and instruction aborts, fault codes, HVC, SMC, BRK, system registers, wait
   instructions); the loop emulating device loads and stores from raw data
   aborts and stepping the PC; mock register steps.
+- **0.0.3, device trees**: the device-tree writer and reader, device-tree
+  source output, checks against `dtc` as a test-only reference, and
+  `embercell dump-dtb`.
 
 ## Groundwork still to do (any host, no hypervisor needed)
 
-- **0.0.3**: the device-tree writer and reader, round-trip tested, with `dtc`
-  as a test-only reference.
 - **0.0.4**: the PL011 serial port and the ARM64 kernel `Image` header parser.
 - **0.0.5**: split virtqueues and the virtio-mmio transport against mock guest
   memory.

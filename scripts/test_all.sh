@@ -8,6 +8,14 @@ cd "$(dirname "$0")/.."
 
 step() { printf '\n== %s\n' "$*"; }
 
+step "reference tools (test-only)"
+if command -v dtc >/dev/null; then
+  dtc --version
+else
+  echo "dtc not found: the device-tree reference checks will be skipped"
+  echo "  macOS: brew install dtc    Debian/Ubuntu: sudo apt install device-tree-compiler"
+fi
+
 step "format"
 cargo fmt --all -- --check
 

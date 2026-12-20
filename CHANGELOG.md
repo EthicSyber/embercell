@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.0.3, device trees (2026-12-20)
+
+- `fdt`: the flattened device tree that tells a guest kernel its hardware.
+  `FdtWriter` builds a blob step by step, checking names (the specification's
+  characters and lengths), structure (one root, properties before children,
+  no duplicates, nodes closed in order) and limits (64 levels, 2 MiB).
+  `DeviceTree::parse` reads one back, checking every offset, size, token and
+  name; nesting is walked with an explicit stack, never recursion.
+- `DeviceTree` prints as device-tree source that `dtc` compiles.
+- Checked against `dtc` 1.7, test-only: dtc reads our blobs and compiles our
+  source to the same tree, we read dtc's blobs (labels and phandles
+  resolved), and 40 random trees survive a trip through dtc unchanged. These
+  checks are skipped when dtc is not installed; CI installs it.
+- In-house checks: 2,000 random trees round-trip byte for byte, and 200,000
+  randomly corrupted blobs are each read or refused without a panic.
+- `embercell dump-dtb <file>` prints any blob through our own reader.
+
 ## 0.0.2, exception decoding (2026-12-20)
 
 - `arch::aarch64::esr`: a total decoder for `ESR_EL2` (data and instruction

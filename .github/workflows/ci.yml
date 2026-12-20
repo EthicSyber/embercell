@@ -32,5 +32,7 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
+      - name: Reference tools (test-only)
+        run: sudo apt-get install -y --no-install-recommends device-tree-compiler
       - name: test_all.sh
         run: ./scripts/test_all.sh

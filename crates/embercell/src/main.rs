@@ -1,8 +1,10 @@
 //! The embercell command.
 //!
-//! In the groundwork it has two commands:
+//! In the groundwork it has three commands:
 //!
 //! - `embercell version`: print the version.
+//! - `embercell dump-dtb <file>`: read a device-tree blob with embercell's
+//!   own reader and print it as device-tree source.
 //! - `embercell selftest`: run a scripted "hello guest" through the mock
 //!   backend, the bus and the debug console, on its own vCPU thread. Each
 //!   character arrives the way Hypervisor.framework reports it: a raw data
@@ -26,7 +28,7 @@ const RAM_BASE: u64 = 0x4000_0000;
 const CONSOLE_BASE: u64 = 0x0900_0000;
 
 fn usage() -> ExitCode {
-    eprintln!("usage: embercell <version | selftest>");
+    eprintln!("usage: embercell <version | selftest | dump-dtb <file>>");
     ExitCode::from(2)
 }
 
@@ -102,6 +104,16 @@ fn selftest() -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
+fn dump_dtb(path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let len = std::fs::metadata(path)?.len();
+    if len > embercell_core::fdt::MAX_SIZE as u64 {
+        return Err(format!("{path} is {len} bytes, more than a device tree may be").into());
+    }
+    let tree = embercell_core::fdt::DeviceTree::parse(&std::fs::read(path)?)?;
+    print!("{tree}");
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args
@@ -118,6 +130,13 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("selftest failed: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        ["dump-dtb", path] => match dump_dtb(path) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("dump-dtb: {e}");
                 ExitCode::FAILURE
             }
         },

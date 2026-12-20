@@ -5,9 +5,9 @@ through Apple's Hypervisor.framework, later on Linux through KVM, with every
 device written by hand and fuzzed every step of the way. The sibling of
 brightkiln, EthicSyber's graphics and media library.
 
-Status: **groundwork** (0.0.2). The OS-independent core, the backend
-interface, a scripted mock backend and the ARM64 exception decoder are in
-place and tested. No real guest
+Status: **groundwork** (0.0.3). The OS-independent core, the backend
+interface, a scripted mock backend, the ARM64 exception decoder and the
+device-tree writer and reader are in place and tested. No real guest
 runs yet; version 0.1 adds the Hypervisor.framework backend and the first
 real guest.
 
@@ -15,8 +15,12 @@ real guest.
 
 ```sh
 cargo run -p embercell -- selftest   # a scripted guest prints through the device path
+cargo run -p embercell -- dump-dtb some.dtb   # read a device tree with our own reader
 ./scripts/test_all.sh                # the bar every change must pass
 ```
+
+`brew install dtc` lets the tests check the device-tree code against the
+reference compiler; without it those checks are skipped.
 
 ## Layout
 
