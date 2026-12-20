@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/embercell-banner.jpg" alt="embercell" width="720">
+</p>
+
 # embercell
 
 An in-house Type-2 hypervisor in Rust. It runs ARM64 Linux guests on macOS
@@ -5,11 +9,11 @@ through Apple's Hypervisor.framework, later on Linux through KVM, with every
 device written by hand and fuzzed every step of the way. The sibling of
 brightkiln, EthicSyber's graphics and media library.
 
-Status: **groundwork** (0.0.5). The OS-independent core, the backend
+Status: **groundwork** (0.0.6). The OS-independent core, the backend
 interface, a scripted mock backend, the ARM64 exception decoder, the
 device-tree writer and reader, the PL011 serial port, the kernel image
 loader, virtqueues, the virtio-mmio transport and the virtio entropy device
-are in place and tested. No real guest
+are in place, tested and fuzzed. No real guest
 runs yet; version 0.1 adds the Hypervisor.framework backend and the first
 real guest.
 
@@ -20,6 +24,17 @@ cargo run -p embercell -- selftest   # a scripted guest prints through the devic
 cargo run -p embercell -- dump-dtb some.dtb   # read a device tree with our own reader
 cargo run -p embercell -- inspect-kernel Image   # read an ARM64 kernel's header
 ./scripts/test_all.sh                # the bar every change must pass
+```
+
+## Fuzzing
+
+Every parser of guest-controlled data has a fuzz target in
+`embercell_core::fuzz_targets`. `test_all.sh` runs each one briefly on
+stable Rust; real campaigns use `cargo-fuzz` on nightly:
+
+```sh
+scripts/fuzz.sh             # every target, 60 seconds each
+scripts/fuzz.sh 3600 vcpu_loop   # one target for an hour
 ```
 
 `brew install dtc` lets the tests check the device-tree code against the

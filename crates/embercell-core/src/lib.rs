@@ -17,6 +17,7 @@
 //! - [`fdt`]: the flattened device tree, which tells a guest kernel its hardware.
 //! - [`virtio`]: virtqueues, the virtio-mmio transport and virtio devices.
 //! - [`vcpu_loop`]: run a vCPU and handle its exits.
+//! - [`fuzz_targets`]: one fuzz target per parser of guest-controlled data.
 //! - [`arch`]: architecture definitions (ARM64).
 //!
 //! # Safety rule
@@ -34,6 +35,7 @@ pub mod boot;
 pub mod devices;
 pub mod error;
 pub mod fdt;
+pub mod fuzz_targets;
 pub mod irq;
 #[allow(unsafe_code)]
 pub mod memory;

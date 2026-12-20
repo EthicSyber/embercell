@@ -24,10 +24,9 @@ ships with tests, docs and a demo, and counts as done when
   placement and loading, and `embercell inspect-kernel`.
 - **0.0.5, virtio**: split virtqueues with chain readers and writers, the
   virtio-mmio transport (version 2), and the virtio entropy device.
-
-## Groundwork still to do (any host, no hypervisor needed)
-
-- **0.0.6**: the fuzz harness and targets for everything above.
+- **0.0.6, fuzzing**: a fuzz target per parser of guest-controlled data,
+  with seeds; the cargo-fuzz crate and `scripts/fuzz.sh`; smoke runs of every
+  target in `test_all.sh`.
 
 ## Next, in order
 

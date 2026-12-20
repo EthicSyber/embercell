@@ -1,0 +1,79 @@
+# Fuzzing with cargo-fuzz and libFuzzer (nightly Rust): see scripts/fuzz.sh.
+#
+# libfuzzer-sys is a test-only tool, like dtc: it drives the targets in
+# embercell_core::fuzz_targets and is never part of embercell itself.
+[package]
+name = "embercell-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+embercell-core = { path = "../crates/embercell-core" }
+
+# Its own workspace, so the main one never builds it.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "esr"
+path = "fuzz_targets/esr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fdt"
+path = "fuzz_targets/fdt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "kernel_image"
+path = "fuzz_targets/kernel_image.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "guest_memory"
+path = "fuzz_targets/guest_memory.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pl011"
+path = "fuzz_targets/pl011.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "virtqueue"
+path = "fuzz_targets/virtqueue.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "virtio_mmio"
+path = "fuzz_targets/virtio_mmio.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vcpu_loop"
+path = "fuzz_targets/vcpu_loop.rs"
+test = false
+doc = false
+bench = false

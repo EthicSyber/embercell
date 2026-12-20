@@ -1,12 +1,15 @@
 //! The embercell command.
 //!
-//! In the groundwork it has four commands:
+//! In the groundwork it has these commands:
 //!
 //! - `embercell version`: print the version.
 //! - `embercell dump-dtb <file>`: read a device-tree blob with embercell's
 //!   own reader and print it as device-tree source.
 //! - `embercell inspect-kernel <Image>`: read an ARM64 kernel's header and
 //!   show where it would be loaded in a 1 GiB VM.
+//! - `embercell fuzz-targets`: list the fuzz targets, one per line.
+//! - `embercell fuzz-seeds <dir>`: write each target's seeds into
+//!   `<dir>/<target>/`, as `scripts/fuzz.sh` does for `fuzz/corpus`.
 //! - `embercell selftest`: run a scripted "hello guest" through the mock
 //!   backend, the bus and the PL011 serial port, on its own vCPU thread. Each
 //!   character arrives the way Hypervisor.framework reports it: a raw data
@@ -31,7 +34,10 @@ const RAM_BASE: u64 = 0x4000_0000;
 const CONSOLE_BASE: u64 = 0x0900_0000;
 
 fn usage() -> ExitCode {
-    eprintln!("usage: embercell <version | selftest | dump-dtb <file> | inspect-kernel <Image>>");
+    eprintln!(
+        "usage: embercell <version | selftest | dump-dtb <file> | inspect-kernel <Image> \
+         | fuzz-targets | fuzz-seeds <dir>>"
+    );
     ExitCode::from(2)
 }
 
@@ -168,6 +174,19 @@ fn inspect_kernel(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn fuzz_seeds(dir: &str) -> Result<(), Box<dyn std::error::Error>> {
+    use embercell_core::fuzz_targets::seeds;
+    let mut counts = std::collections::BTreeMap::new();
+    for (target, seed) in seeds() {
+        let folder = std::path::Path::new(dir).join(target);
+        std::fs::create_dir_all(&folder)?;
+        let n = counts.entry(target).or_insert(0);
+        *n += 1;
+        std::fs::write(folder.join(format!("embercell-seed-{n}")), seed)?;
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args
@@ -191,6 +210,19 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("inspect-kernel: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        ["fuzz-targets"] => {
+            for (name, _) in embercell_core::fuzz_targets::TARGETS {
+                println!("{name}");
+            }
+            ExitCode::SUCCESS
+        }
+        ["fuzz-seeds", dir] => match fuzz_seeds(dir) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("fuzz-seeds: {e}");
                 ExitCode::FAILURE
             }
         },

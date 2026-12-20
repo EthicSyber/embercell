@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.0.6, fuzzing (2026-12-20)
+
+- `fuzz_targets`: eight targets, one per parser of guest-controlled data:
+  `esr`, `fdt`, `kernel_image`, `guest_memory`, `pl011`, `virtqueue`,
+  `virtio_mmio` and `vcpu_loop`. Each checks its part's rules (round trips,
+  bounds, interrupt lines matching registers), not just "no panic", and
+  each has seeds that start it inside the interesting paths.
+- `fuzz/`: the cargo-fuzz crate, one thin libFuzzer wrapper per target,
+  in its own workspace so normal builds never touch it.
+- `scripts/fuzz.sh [seconds] [targets]`: seeds the corpus and fuzzes each
+  target in turn on nightly.
+- `test_all.sh` runs every target over its seeds, 2,000 mutated seeds and
+  2,000 random inputs on stable Rust. Its first run caught a bug in the
+  `guest_memory` target itself (an empty layout), fixed before release.
+- `embercell fuzz-targets` and `embercell fuzz-seeds <dir>`.
+- The first campaign on the Mac (esr 14 million runs, fdt 12.9 million,
+  kernel_image 3.6 million, all clean) found that the `guest_memory` target
+  could build a 64 GiB layout, beyond libFuzzer's memory limit. Layouts are
+  host configuration, not guest input, so the target now skips any over
+  256 MiB; the input is kept as a regression test.
+- Branding: logo, wordmark, banner and a 1280x640 social preview in
+  `docs/assets/`; the banner heads the README.
+
 ## 0.0.5, virtio (2026-12-20)
 
 - `virtio::queue`: split virtqueues. `pop` copies each descriptor out of

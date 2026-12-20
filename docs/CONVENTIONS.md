@@ -6,7 +6,8 @@ Dependencies are the Rust standard library, the host's own system frameworks
 (Hypervisor.framework and vmnet on macOS, KVM on Linux) and brightkiln. No
 crates.io dependencies, no code taken from other hypervisors. Guest software
 (Linux, Debian, firmware) runs inside the VM and is not embercell's code.
-Test-only reference tools, such as `dtc`, are allowed in tests and never
+Test-only tools, such as `dtc` and `cargo-fuzz` with its `libfuzzer-sys`
+crate (only in the separate `fuzz/` crate), are allowed in tests and never
 shipped.
 
 ## Guest data is hostile
@@ -19,7 +20,9 @@ shipped.
 - A bad guest value never panics the host. It is an error, or the access is
   ignored, as real hardware would.
 - Every parser of guest-controlled data gets a fuzz target in the same
-  version that adds it.
+  version that adds it: a function in `embercell_core::fuzz_targets` that
+  checks its rules, seeds in `fuzz_targets::seeds`, and a wrapper in
+  `fuzz/fuzz_targets/`. Run `scripts/fuzz.sh` before a version is done.
 
 ## Unsafe
 
